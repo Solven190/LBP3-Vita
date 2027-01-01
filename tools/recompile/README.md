@@ -7,7 +7,13 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
 
 - `ppu_decode.py` — table-driven decoder for a documented core set:
   arithmetic, logic, compares, loads and stores, branches, LR/CTR
-  moves, `rlwinm` in all its rotate/mask forms (the record form
+  moves, word multiply/divide (`mullw`, `mulhw`/`mulhwu`,
+  `divw`/`divwu`; division by zero and `INT_MIN / -1` are
+  architecturally undefined, so the model traps by name
+  (`divw_undefined`/`divwu_undefined`) and writes nothing, and the
+  overflow-enable forms stay unknown because XER is not modelled),
+  sign extension (`extsb`/`extsh`/`extsw`) and `cntlzw`,
+  `rlwinm` in all its rotate/mask forms (the record form
   sets CR0 from the 32-bit result), and a floating-point core:
   `lfs`/`lfd`/`stfs`/`stfd`, single and double add/subtract/
   multiply/divide, `fcmpu`/`fcmpo` (a NaN sets the unordered

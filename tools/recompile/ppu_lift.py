@@ -239,6 +239,28 @@ def _emit(instr, targets):
 
     ra = _gpr(ops["ra"]) if "ra" in ops else "0"
     rb = _gpr(ops.get("rb", 0))
+    if m in ("divw", "divwu"):
+        # Division by zero, and INT_MIN / -1 for divw, are
+        # architecturally undefined. The model traps by name and
+        # writes nothing instead of guessing a Cell result.
+        if m == "divw":
+            bad = (f"static_cast<std::int32_t>({rb}) == 0 || "
+                   f"(static_cast<std::int32_t>({ra}) == "
+                   f"std::numeric_limits<std::int32_t>::min() && "
+                   f"static_cast<std::int32_t>({rb}) == -1)")
+            expr = (f"static_cast<std::uint64_t>(static_cast<std::int64_t>("
+                    f"static_cast<std::int32_t>({ra}) / "
+                    f"static_cast<std::int32_t>({rb})))")
+        else:
+            bad = f"static_cast<std::uint32_t>({rb}) == 0"
+            expr = (f"static_cast<std::uint32_t>({ra}) / "
+                    f"static_cast<std::uint32_t>({rb})")
+        lines = [f"if ({bad}) {{",
+                 f"    s.trap_named(0x{instr.address:x}, "
+                 f"0x{instr.word:08x}, \"{m}_undefined\");",
+                 "    return; }",
+                 f"{rt} = {expr};"]
+        return done(lines)
     x_ops = {
         "add": f"{rt} = {ra} + {rb};",
         "subf": f"{rt} = {rb} - {ra};",
@@ -250,6 +272,23 @@ def _emit(instr, targets):
         "mullw": f"{rt} = static_cast<std::uint64_t>("
                  f"static_cast<std::int64_t>(static_cast<std::int32_t>({ra}))"
                  f" * static_cast<std::int32_t>({rb}));",
+        # High-word results: the architecture leaves the upper half
+        # undefined in 64-bit mode; the model extends deterministically
+        # (sign for mulhw, zero for mulhwu), as with mullw above.
+        "mulhw": f"{rt} = static_cast<std::uint64_t>(static_cast<std::int64_t>("
+                 f"(static_cast<std::int64_t>(static_cast<std::int32_t>({ra}))"
+                 f" * static_cast<std::int32_t>({rb})) >> 32));",
+        "mulhwu": f"{rt} = (static_cast<std::uint64_t>("
+                  f"static_cast<std::uint32_t>({ra}))"
+                  f" * static_cast<std::uint32_t>({rb})) >> 32;",
+        "extsb": f"{rt} = static_cast<std::uint64_t>(static_cast<std::int64_t>("
+                 f"static_cast<std::int8_t>({ra})));",
+        "extsh": f"{rt} = static_cast<std::uint64_t>(static_cast<std::int64_t>("
+                 f"static_cast<std::int16_t>({ra})));",
+        "extsw": f"{rt} = static_cast<std::uint64_t>(static_cast<std::int64_t>("
+                 f"static_cast<std::int32_t>({ra})));",
+        "cntlzw": f"{rt} = std::countl_zero("
+                  f"static_cast<std::uint32_t>({ra}));",
         "slw": f"{rt} = ({rb} & 63) < 32 ? static_cast<std::uint32_t>("
                f"{ra} << ({rb} & 31)) : 0;",
         "srw": f"{rt} = ({rb} & 63) < 32 ? static_cast<std::uint32_t>("

@@ -115,8 +115,14 @@ _VMX_VA_FORM = {46: "vmaddfp", 47: "vnmsubfp"}
 _VMX_LS_FORM = {103: "lvx", 359: "lvxl", 231: "stvx", 487: "stvxl"}
 
 # X-form under opcode 31: xo -> (mnemonic, operand keys, has_rc).
+# The overflow-enable (OE) variants of the multiply/divide forms add
+# 512 to xo and stay unknown: XER overflow is not modelled yet.
 _X_FORM = {
     0: ("cmp", ("bf", "ra", "rb"), False),
+    11: ("mulhwu", ("rt", "ra", "rb"), True),
+    75: ("mulhw", ("rt", "ra", "rb"), True),
+    459: ("divwu", ("rt", "ra", "rb"), True),
+    491: ("divw", ("rt", "ra", "rb"), True),
     23: ("lwzx", ("rt", "ra", "rb"), False),
     24: ("slw", ("rt", "ra", "rb"), True),
     28: ("and", ("rt", "ra", "rb"), True),
@@ -133,6 +139,16 @@ _X_FORM = {
     476: ("nand", ("rt", "ra", "rb"), True),
     536: ("srw", ("rt", "ra", "rb"), True),
     792: ("sraw", ("rt", "ra", "rb"), True),
+}
+
+# Sign-extension and count forms under opcode 31: xo -> (mnemonic,
+# has_rc). The encoding names the source RS and the destination RA,
+# and the RB field is reserved zero. extsw has no record form.
+_X_EXT_FORM = {
+    26: ("cntlzw", True),
+    922: ("extsh", True),
+    954: ("extsb", True),
+    986: ("extsw", False),
 }
 
 # XL-form under opcode 19: xo -> mnemonic (bo, bi operands).
@@ -254,6 +270,15 @@ def decode(word, address=0):
                          {"vrt": f["rt"], "ra": f["ra"],
                           "rb": f["rb"]})
         xo = f["xo"]
+        if xo in _X_EXT_FORM:
+            mnemonic, has_rc = _X_EXT_FORM[xo]
+            if f["rb"] or (f["rc"] and not has_rc):
+                raise UnknownInstruction(address, word)
+            ops = {"rt": f["ra"], "ra": f["rt"]}
+            if has_rc and f["rc"]:
+                ops["rc"] = 1
+                mnemonic += "."
+            return Instr(mnemonic, address, word, ops)
         if xo in (339, 467):  # mfspr / mtspr, spr field is split
             spr = ((word >> 11) & 31) * 32 + ((word >> 16) & 31)
             if spr not in _SPR_NAMES:
