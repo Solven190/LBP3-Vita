@@ -179,6 +179,50 @@ def _emit(instr, targets, block=()):
             f"std::bit_cast<std::int32_t>({a}) > "
             f"std::bit_cast<std::int32_t>({b})")
         return _lanes(f"{rt}[lane] = ({cond}) ? 0xFFFFFFFFu : 0u;")
+    if m in ("ah", "sfh", "ahi", "sfhi",
+             "ceqh", "cgth", "ceqhi", "cgthi"):
+        # Each lane holds two independent 16-bit halfwords;
+        # results wrap modulo 2^16 with no carry between
+        # halves, and compare results are all-ones or zero
+        # per half. cgth/cgthi compare signed halfwords.
+        a = f"{_reg(ops['ra'])}[lane]"
+        a_hi, a_lo = f"({a} >> 16)", f"({a} & 0xFFFFu)"
+        if "rb" in ops:
+            b = f"{_reg(ops['rb'])}[lane]"
+            b_hi, b_lo = f"({b} >> 16)", f"({b} & 0xFFFFu)"
+        imm = ops.get("imm", 0)
+        def join(hi, lo):
+            return f"((({hi}) & 0xFFFFu) << 16) | (({lo}) & 0xFFFFu)"
+        def s16(x):
+            return (f"(std::bit_cast<std::int32_t>(({x}) << 16) "
+                    f">> 16)")
+        if m == "ah":
+            expr = join(f"{a_hi} + {b_hi}", f"{a_lo} + {b_lo}")
+        elif m == "sfh":
+            expr = join(f"{b_hi} - {a_hi}", f"{b_lo} - {a_lo}")
+        elif m == "ahi":
+            expr = join(f"{a_hi} + {imm & 0xFFFF}u",
+                        f"{a_lo} + {imm & 0xFFFF}u")
+        elif m == "sfhi":
+            expr = join(f"{imm & 0xFFFF}u - {a_hi}",
+                        f"{imm & 0xFFFF}u - {a_lo}")
+        elif m == "ceqh":
+            expr = join(f"{a_hi} == {b_hi} ? 0xFFFFu : 0u",
+                        f"{a_lo} == {b_lo} ? 0xFFFFu : 0u")
+        elif m == "cgth":
+            expr = join(f"{s16(a_hi)} > {s16(b_hi)} "
+                        f"? 0xFFFFu : 0u",
+                        f"{s16(a_lo)} > {s16(b_lo)} "
+                        f"? 0xFFFFu : 0u")
+        elif m == "ceqhi":
+            expr = join(f"{a_hi} == {imm & 0xFFFF}u "
+                        f"? 0xFFFFu : 0u",
+                        f"{a_lo} == {imm & 0xFFFF}u "
+                        f"? 0xFFFFu : 0u")
+        else:  # cgthi
+            expr = join(f"{s16(a_hi)} > {imm} ? 0xFFFFu : 0u",
+                        f"{s16(a_lo)} > {imm} ? 0xFFFFu : 0u")
+        return _lanes(f"{rt}[lane] = {expr};")
     if m in ("ceqi", "cgti"):
         a = f"{_reg(ops['ra'])}[lane]"
         imm = ops["imm"] & 0xFFFFFFFF

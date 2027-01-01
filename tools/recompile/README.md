@@ -133,7 +133,11 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   at the bottom), high-half `mpyh` (product shifted left 16),
   `mpys` (sign-extended high half of the product), and
   `mpyhh`/`mpyhha`/`mpyhhu`/`mpyhhau`, the accumulate forms
-  adding into rt itself. Halfword/byte forms and
+  adding into rt itself. Halfword add/subtract/compare forms
+  (`ah`, `sfh`, `ahi`, `sfhi`, `ceqh`, `cgth` signed, `ceqhi`,
+  `cgthi`) work on the two independent 16-bit halves of each
+  lane, wrapping modulo 2^16 with no carry between halves and
+  all-ones or zero compare results per half. Byte forms and
   double-precision forms are not decoded yet and trap by name.
   SPU single precision is not IEEE 754 (extended exponent range,
   flush behaviour); lifted float arithmetic is host float for now
