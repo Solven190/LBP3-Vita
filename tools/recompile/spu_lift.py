@@ -845,9 +845,21 @@ def _emit(instr, targets, block=()):
             "(static_cast<std::uint32_t>(base) << 10);",
             "}",
         ]
-    if m in ("lqd", "stqd"):
-        ea = f"({_reg(ops['ra'])}[0] + {ops['disp']})"
-        if m == "lqd":
+    if m in ("lqd", "stqd", "lqx", "stqx",
+             "lqa", "stqa", "lqr", "stqr"):
+        # Every form forces the low four address bits to zero
+        # and bounds-checks the whole quadword in the helpers,
+        # so a failed access changes nothing.
+        if m in ("lqd", "stqd"):
+            ea = f"({_reg(ops['ra'])}[0] + {ops['disp']})"
+        elif m in ("lqx", "stqx"):
+            ea = (f"({_reg(ops['ra'])}[0] + "
+                  f"{_reg(ops['rb'])}[0])")
+        elif m in ("lqa", "stqa"):
+            ea = f"0x{ops['disp'] & 0xFFFFFFFF:08x}u"
+        else:
+            ea = f"0x{ops['target']:08x}u"
+        if m.startswith("l"):
             return [f"{{ auto v = spu_load_quadword(store, {ea});",
                     f"  if (!v) {{ s.trap(0x{instr.address:x}, "
                     f"0x{instr.word:08x}); return; }}",

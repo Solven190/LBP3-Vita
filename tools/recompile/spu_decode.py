@@ -90,6 +90,8 @@ _RR_FORM = {
     0x34E: "mpyhhau",
     0x10D: "wrch",
     0x1A8: "bi",
+    0x1C4: "lqx",
+    0x144: "stqx",
     0x1A9: "bisl",
     0x2A5: "clz",
     0x2A6: "xswd",
@@ -183,7 +185,11 @@ _RI16_FORM = {
     0x042: "brnz",
     0x044: "brhz",
     0x046: "brhnz",
+    0x041: "stqa",
+    0x047: "stqr",
     0x060: "bra",
+    0x061: "lqa",
+    0x067: "lqr",
     0x062: "brasl",
     0x064: "br",
     0x065: "fsmbi",
@@ -253,6 +259,16 @@ def decode(word, address=0):
         if mnemonic == "il":
             return Instr(mnemonic, address, word,
                          {"rt": rt, "imm": imm})
+        if mnemonic in ("lqa", "stqa"):
+            # I16 with two zero bits appended, sign-extended:
+            # the a-form local-store address itself.
+            return Instr(mnemonic, address, word,
+                         {"rt": rt, "disp": 4 * imm})
+        if mnemonic in ("lqr", "stqr"):
+            # The same value added to the instruction address.
+            return Instr(mnemonic, address, word,
+                         {"rt": rt, "disp": 4 * imm,
+                          "target": (address + 4 * imm) & 0xFFFFFFFF})
         if mnemonic in ("ilhu", "ilh", "iohl", "fsmbi"):
             return Instr(mnemonic, address, word,
                          {"rt": rt, "imm": (word >> 7) & 0xFFFF})

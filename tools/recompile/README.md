@@ -138,9 +138,14 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   inputs give the maximum sfp magnitude and results below
   2**-126 flush to signed zero; `fi` evaluates the documented
   equation exactly, rounding to nearest even), quadword
-  local-store `lqd`/`stqd` (effective
-  address aligned down to 16 bytes, bounds checked for the whole
-  quadword so a failed access changes nothing), and branches
+  local-store `lqd`/`stqd`, `lqx`/`stqx` (preferred slots of
+  ra and rb added), `lqa`/`stqa` (sign-extended I16 with two
+  zero bits appended as the address) and `lqr`/`stqr` (that
+  value added to the instruction address); every effective
+  address is aligned down to 16 bytes and bounds checked for
+  the whole quadword so a failed access changes nothing, where
+  hardware would mask with LSLR instead. Generate-controls
+  forms stay named unknowns. Branches
   (`br`/`bra`/`brsl`/`brasl`, conditional `brz`/`brnz` testing
   word element 0 and `brhz`/`brhnz` testing halfword element 1,
   `bi`/`bisl`, `lnop`; indirect conditional forms and `iret`
