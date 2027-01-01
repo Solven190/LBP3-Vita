@@ -116,6 +116,20 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(report["param_sfo"]["TITLE_ID"], "TEST00001")
         self.assertEqual(report["errors"], [])
 
+    def test_eboot_kind_reported(self):
+        self.write("PS3_GAME/USRDIR/EBOOT.BIN", b"SCE\x00" + bytes(60))
+        report = game_inspect.inspect(self.root)
+        self.assertEqual(report["eboot_kind"], "self")
+        elf_header = bytearray(64)
+        elf_header[0:4] = b"\x7fELF"
+        elf_header[4] = 2
+        elf_header[5] = 2
+        struct.pack_into(">H", elf_header, 18, 21)
+        self.write("PS3_GAME/USRDIR/EBOOT.BIN", bytes(elf_header))
+        report = game_inspect.inspect(self.root)
+        self.assertEqual(report["eboot_kind"], "elf64-ppc64-be")
+        self.assertEqual(report["errors"], [])
+
     def test_missing_pieces(self):
         self.write("PS3_GAME/USRDIR/readme.txt", b"hello")
         report = game_inspect.inspect(self.root)

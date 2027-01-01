@@ -2,8 +2,9 @@
 """Inspect a user's own PS3 game folder or ISO without modifying it.
 
 Reports the file tree and sizes, whether EBOOT.BIN and PARAM.SFO are
-present, and the plain-text fields inside PARAM.SFO. It uses no keys,
-decrypts nothing, and never writes into the inspected copy.
+present, the EBOOT.BIN kind from its first bytes, and the plain-text
+fields inside PARAM.SFO. It uses no keys, decrypts nothing, and never
+writes into the inspected copy.
 """
 
 import argparse
@@ -11,6 +12,10 @@ import json
 import os
 import struct
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", "elf"))
+from analyze_elf import classify as classify_eboot
 
 SECTOR = 2048
 SFO_MAGIC = b"\x00PSF"
@@ -87,7 +92,20 @@ def inspect_folder(root):
                 continue
             files.append({"path": rel, "size": size})
     sfo = _read_folder_sfo(root, files, errors)
-    return _report("folder", root, files, sfo, errors)
+    eboot_kind = _read_folder_eboot_kind(root, files, errors)
+    return _report("folder", root, files, sfo, errors, eboot_kind)
+
+
+def _read_folder_eboot_kind(root, files, errors):
+    for item in files:
+        if item["path"].upper().endswith("EBOOT.BIN"):
+            try:
+                with open(os.path.join(root, item["path"]), "rb") as handle:
+                    return classify_eboot(handle.read(64))
+            except OSError as exc:
+                errors.append(f"unreadable: {item['path']}: {exc.strerror}")
+                return "unknown"
+    return None
 
 
 def _read_folder_sfo(root, files, errors):
@@ -146,6 +164,7 @@ def inspect_iso(path):
         root_size = struct.unpack_from("<I", root_record, 10)[0]
         stack = [("", root_extent, root_size)]
         sfo_location = None
+        eboot_location = None
         while stack:
             prefix, extent, size = stack.pop()
             for name, child_extent, child_size, is_dir in _iso_records(handle, extent, size):
@@ -156,16 +175,23 @@ def inspect_iso(path):
                     files.append({"path": rel, "size": child_size})
                     if name.upper() == "PARAM.SFO":
                         sfo_location = (child_extent, child_size)
+                    if name.upper() == "EBOOT.BIN":
+                        eboot_location = (child_extent, child_size)
         files.sort(key=lambda item: item["path"])
         if sfo_location:
             handle.seek(sfo_location[0] * SECTOR)
             fields, sfo_errors = parse_param_sfo(handle.read(sfo_location[1]))
             sfo_fields = fields
             errors.extend(sfo_errors)
-    return _report("iso", os.path.abspath(path), files, sfo_fields, errors)
+        eboot_kind = None
+        if eboot_location:
+            handle.seek(eboot_location[0] * SECTOR)
+            eboot_kind = classify_eboot(handle.read(min(eboot_location[1], 64)))
+    return _report("iso", os.path.abspath(path), files, sfo_fields, errors,
+                   eboot_kind)
 
 
-def _report(kind, source, files, sfo_fields, errors):
+def _report(kind, source, files, sfo_fields, errors, eboot_kind=None):
     upper_paths = [item["path"].upper() for item in files]
     return {
         "kind": kind,
@@ -173,6 +199,7 @@ def _report(kind, source, files, sfo_fields, errors):
         "file_count": len(files),
         "total_bytes": sum(item["size"] for item in files),
         "has_eboot": any(p.endswith("EBOOT.BIN") for p in upper_paths),
+        "eboot_kind": eboot_kind,
         "has_param_sfo": any(p.endswith("PARAM.SFO") for p in upper_paths),
         "param_sfo": sfo_fields,
         "files": files,
@@ -193,7 +220,8 @@ def format_text(report):
         f"kind: {report['kind']}",
         f"source: {report['source']}",
         f"files: {report['file_count']}  total bytes: {report['total_bytes']}",
-        f"EBOOT.BIN: {'present' if report['has_eboot'] else 'missing'}",
+        "EBOOT.BIN: " + (f"present ({report['eboot_kind']})"
+                         if report["has_eboot"] else "missing"),
         f"PARAM.SFO: {'present' if report['has_param_sfo'] else 'missing'}",
     ]
     for key in sorted(report["param_sfo"]):
