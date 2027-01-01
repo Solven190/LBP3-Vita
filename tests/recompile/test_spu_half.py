@@ -156,9 +156,9 @@ class SpuHalfTests(unittest.TestCase):
         self.assertEqual(decode(ahi(1, 2, -512), BASE).ops["imm"],
                          -512)
         # Adjacent forms stay unknown, named by address and word:
-        # clgth (RR), clgthi and orhi (RI10).
-        for word in (rr(0x2C8, 1, 2, 3), ri10(0x2D, 1, 2, 0),
-                     ri10(0x05, 1, 2, 0)):
+        # orhi (RI10) and the would-be byte add (no such
+        # instruction).
+        for word in (ri10(0x05, 1, 2, 0), rr(0x0D0, 1, 2, 3)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

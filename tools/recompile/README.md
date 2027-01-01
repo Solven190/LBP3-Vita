@@ -137,8 +137,16 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   (`ah`, `sfh`, `ahi`, `sfhi`, `ceqh`, `cgth` signed, `ceqhi`,
   `cgthi`) work on the two independent 16-bit halves of each
   lane, wrapping modulo 2^16 with no carry between halves and
-  all-ones or zero compare results per half. Byte forms and
-  double-precision forms are not decoded yet and trap by name.
+  all-ones or zero compare results per half. Byte compares
+  (`ceqb`, `cgtb` signed, `clgtb` unsigned, and immediate
+  `ceqbi`/`cgtbi`/`clgtbi` against the low eight bits of the
+  signed 10-bit immediate) work on the four independent bytes
+  of each lane; there is no byte add/subtract in the SPU
+  instruction set. The logical compares (`clgt`, `clgti`,
+  `clgth`, `clgthi`) treat word and halfword elements as
+  unsigned, immediates sign-extended first. The remaining
+  byte logic forms and double-precision forms are not decoded
+  yet and trap by name.
   SPU single precision is not IEEE 754 (extended exponent range,
   flush behaviour); lifted float arithmetic is host float for now
   and exact Cell results are not claimed.

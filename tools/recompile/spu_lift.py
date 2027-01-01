@@ -172,19 +172,50 @@ def _emit(instr, targets, block=()):
         if ops["imm"] >= 32:
             return _lanes(f"{rt}[lane] = 0u;")
         return _lanes(f"{rt}[lane] = {a} << {ops['imm']}u;")
-    if m in ("ceq", "cgt"):
+    if m in ("ceq", "cgt", "clgt"):
+        # cgt compares signed words; clgt compares the same
+        # bits as unsigned.
         a = f"{_reg(ops['ra'])}[lane]"
         b = f"{_reg(ops['rb'])}[lane]"
-        cond = f"{a} == {b}" if m == "ceq" else (
+        cond = {"ceq": f"{a} == {b}", "clgt": f"{a} > {b}"}.get(m) or (
             f"std::bit_cast<std::int32_t>({a}) > "
             f"std::bit_cast<std::int32_t>({b})")
         return _lanes(f"{rt}[lane] = ({cond}) ? 0xFFFFFFFFu : 0u;")
+    if m in ("ceqb", "cgtb", "clgtb",
+             "ceqbi", "cgtbi", "clgtbi"):
+        # Each lane holds four independent bytes; results are
+        # all-ones or zero per byte. cgtb/cgtbi compare signed
+        # bytes, clgtb/clgtbi unsigned. The immediate forms
+        # compare against the low eight bits of the signed
+        # 10-bit immediate.
+        a = f"{_reg(ops['ra'])}[lane]"
+        parts = []
+        for shift in (24, 16, 8, 0):
+            x = f"(({a} >> {shift}) & 0xFFu)"
+            if "rb" in ops:
+                y = f"(({_reg(ops['rb'])}[lane] >> {shift}) & 0xFFu)"
+            else:
+                y = f"{ops['imm'] & 0xFF}u"
+            if m.startswith("ceq"):
+                cond = f"{x} == {y}"
+            elif m.startswith("clgt"):
+                cond = f"{x} > {y}"
+            else:
+                cond = (f"(std::bit_cast<std::int32_t>({x} << 24) "
+                        f">> 24) > "
+                        f"(std::bit_cast<std::int32_t>({y} << 24) "
+                        f">> 24)")
+            parts.append(f"(({cond}) ? 0xFFu : 0u) << {shift}")
+        return _lanes(f"{rt}[lane] = " + " | ".join(parts) + ";")
     if m in ("ah", "sfh", "ahi", "sfhi",
-             "ceqh", "cgth", "ceqhi", "cgthi"):
+             "ceqh", "cgth", "ceqhi", "cgthi",
+             "clgth", "clgthi"):
         # Each lane holds two independent 16-bit halfwords;
         # results wrap modulo 2^16 with no carry between
         # halves, and compare results are all-ones or zero
-        # per half. cgth/cgthi compare signed halfwords.
+        # per half. cgth/cgthi compare signed halfwords;
+        # clgth/clgthi compare the same bits as unsigned, the
+        # immediate sign-extended to 16 bits first.
         a = f"{_reg(ops['ra'])}[lane]"
         a_hi, a_lo = f"({a} >> 16)", f"({a} & 0xFFFFu)"
         if "rb" in ops:
@@ -219,14 +250,25 @@ def _emit(instr, targets, block=()):
                         f"? 0xFFFFu : 0u",
                         f"{a_lo} == {imm & 0xFFFF}u "
                         f"? 0xFFFFu : 0u")
-        else:  # cgthi
+        elif m == "cgthi":
             expr = join(f"{s16(a_hi)} > {imm} ? 0xFFFFu : 0u",
                         f"{s16(a_lo)} > {imm} ? 0xFFFFu : 0u")
+        elif m == "clgth":
+            expr = join(f"{a_hi} > {b_hi} ? 0xFFFFu : 0u",
+                        f"{a_lo} > {b_lo} ? 0xFFFFu : 0u")
+        else:  # clgthi
+            expr = join(f"{a_hi} > {imm & 0xFFFF}u "
+                        f"? 0xFFFFu : 0u",
+                        f"{a_lo} > {imm & 0xFFFF}u "
+                        f"? 0xFFFFu : 0u")
         return _lanes(f"{rt}[lane] = {expr};")
-    if m in ("ceqi", "cgti"):
+    if m in ("ceqi", "cgti", "clgti"):
+        # clgti compares unsigned against the sign-extended
+        # immediate.
         a = f"{_reg(ops['ra'])}[lane]"
         imm = ops["imm"] & 0xFFFFFFFF
-        cond = f"{a} == 0x{imm:08x}u" if m == "ceqi" else (
+        cond = {"ceqi": f"{a} == 0x{imm:08x}u",
+                "clgti": f"{a} > 0x{imm:08x}u"}.get(m) or (
             f"std::bit_cast<std::int32_t>({a}) > {ops['imm']}")
         return _lanes(f"{rt}[lane] = ({cond}) ? 0xFFFFFFFFu : 0u;")
     if m in ("fa", "fs", "fm"):
