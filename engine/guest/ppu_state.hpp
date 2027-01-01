@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -17,6 +18,10 @@ struct PpuState {
     // Floating-point registers hold doubles; single-precision
     // results are stored rounded to float, then widened exactly.
     double fpr[32] = {};
+    // VMX vector registers as lane bits, so load, store and move
+    // preserve NaN payloads exactly. Lane 0 is the leftmost
+    // element, at the lowest guest address.
+    std::uint32_t vr[32][4] = {};
     // Condition register fields: -1 less, 0 equal, 1 greater,
     // 2 unordered (floating-point compare with a NaN).
     int cr[8] = {};
@@ -93,6 +98,39 @@ inline bool guest_store(GuestMemory& memory, std::uint64_t address,
     for (int i = bytes - 1; i >= 0; --i) {
         p[i] = static_cast<std::uint8_t>(value & 0xFF);
         value >>= 8;
+    }
+    return true;
+}
+
+// Quadword vector access for lifted VMX code. The effective
+// address is aligned down to 16 bytes, as documented: the low
+// four bits are ignored. Bounds are checked for the whole
+// quadword first, so a failed access changes nothing.
+inline std::optional<std::array<std::uint32_t, 4>>
+guest_load_vector(const GuestMemory& memory, std::uint64_t address) {
+    address &= ~std::uint64_t{15};
+    if (address > memory.capacity() ||
+        16 > memory.capacity() - address) {
+        return std::nullopt;
+    }
+    std::array<std::uint32_t, 4> lanes = {};
+    for (int lane = 0; lane < 4; ++lane) {
+        lanes[lane] = static_cast<std::uint32_t>(
+            *guest_load(memory, address + 4 * lane, 4));
+    }
+    return lanes;
+}
+
+inline bool guest_store_vector(
+    GuestMemory& memory, std::uint64_t address,
+    const std::uint32_t (&lanes)[4]) {
+    address &= ~std::uint64_t{15};
+    if (address > memory.capacity() ||
+        16 > memory.capacity() - address) {
+        return false;
+    }
+    for (int lane = 0; lane < 4; ++lane) {
+        guest_store(memory, address + 4 * lane, lanes[lane], 4);
     }
     return true;
 }

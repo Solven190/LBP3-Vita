@@ -171,6 +171,42 @@ def _emit(instr, targets):
         return [f"s.set_cr_float({ops['bf']}, s.fpr[{ops['fra']}], "
                 f"s.fpr[{ops['frb']}]);"]
 
+    if m in ("lvx", "lvxl", "stvx", "stvxl"):
+        ea = f"({_src_ra(ops)} + {_gpr(ops['rb'])})"
+        if m in ("lvx", "lvxl"):
+            return [f"{{ auto v = guest_load_vector(memory, {ea});",
+                    f"  if (!v) {{ s.trap(0x{instr.address:x}, "
+                    f"0x{instr.word:08x}); return; }}",
+                    f"  for (int lane = 0; lane < 4; ++lane) "
+                    f"s.vr[{ops['vrt']}][lane] = (*v)[lane]; }}"]
+        return [f"if (!guest_store_vector(memory, {ea}, "
+                f"s.vr[{ops['vrt']}])) {{",
+                f"    s.trap(0x{instr.address:x}, 0x{instr.word:08x}); "
+                f"return; }}"]
+
+    if m in ("vaddfp", "vsubfp", "vmaddfp", "vnmsubfp", "vor"):
+        vd = f"s.vr[{ops['vrt']}][lane]"
+        va = f"s.vr[{ops['vra']}][lane]"
+        vb = f"s.vr[{ops['vrb']}][lane]"
+        if m == "vor":
+            body = f"{vd} = {va} | {vb};"
+        else:
+            a = f"std::bit_cast<float>({va})"
+            b = f"std::bit_cast<float>({vb})"
+            if m == "vaddfp":
+                expr = f"{a} + {b}"
+            elif m == "vsubfp":
+                expr = f"{a} - {b}"
+            else:
+                c = f"std::bit_cast<float>(s.vr[{ops['vrc']}][lane])"
+                # vmaddfp rounds once; vnmsubfp is -(a*c - b).
+                expr = (f"std::fma({a}, {c}, {b})" if m == "vmaddfp"
+                        else f"-std::fma({a}, {c}, -({b}))")
+            body = f"{vd} = std::bit_cast<std::uint32_t>({expr});"
+        return ["for (int lane = 0; lane < 4; ++lane) {",
+                f"    {body}",
+                "}"]
+
     loads = {"lbz": 1, "lhz": 2, "lwz": 4, "ld": 8}
     stores = {"stb": 1, "sth": 2, "stw": 4, "std": 8}
     if m in loads or m in stores:

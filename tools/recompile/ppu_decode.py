@@ -26,6 +26,7 @@ class Instr:
     def text(self):
         parts = [self.mnemonic]
         for key in ("rt", "ra", "rb", "frt", "fra", "frb", "frc",
+                    "vrt", "vra", "vrb", "vrc",
                     "bf", "bo", "bi", "si", "ui",
                     "d", "ds", "li", "spr", "sh", "mb", "me"):
             if key in self.ops:
@@ -97,6 +98,21 @@ _FP_X_FORM = {
 
 # DS-form: opcode -> mnemonic, displacement is ds.
 _DS_FORM = {58: "ld", 62: "std"}
+
+# VMX (AltiVec) core under opcode 4. VX-form: 11-bit xo -> mnemonic.
+# VMX has no plain single-precision multiply; vmaddfp is the
+# multiply, fused with its add. Integer vector arithmetic, permute
+# and select, and the other logical forms are not decoded yet.
+_VMX_VX_FORM = {10: "vaddfp", 74: "vsubfp", 1156: "vor"}
+
+# VMX VA-form under opcode 4: 6-bit xo -> mnemonic, with a fourth
+# register field. The low six bits partition the opcode-4 space, so
+# these are matched before the VX table.
+_VMX_VA_FORM = {46: "vmaddfp", 47: "vnmsubfp"}
+
+# VMX load/store under opcode 31: 11-bit xo -> mnemonic. The
+# element forms (lvewx and peers) and VSCR moves are not decoded yet.
+_VMX_LS_FORM = {103: "lvx", 359: "lvxl", 231: "stvx", 487: "stvxl"}
 
 # X-form under opcode 31: xo -> (mnemonic, operand keys, has_rc).
 _X_FORM = {
@@ -195,6 +211,17 @@ def decode(word, address=0):
                 mnemonic += "."
             return Instr(mnemonic, address, word, ops)
 
+    if op == 4:  # VMX
+        if (word & 63) in _VMX_VA_FORM:
+            return Instr(_VMX_VA_FORM[word & 63], address, word,
+                         {"vrt": f["rt"], "vra": f["ra"],
+                          "vrb": f["rb"], "vrc": (word >> 6) & 31})
+        if (word & 0x7FF) in _VMX_VX_FORM:
+            return Instr(_VMX_VX_FORM[word & 0x7FF], address, word,
+                         {"vrt": f["rt"], "vra": f["ra"],
+                          "vrb": f["rb"]})
+        raise UnknownInstruction(address, word)
+
     if op in _DS_FORM:
         if word & 3:
             raise UnknownInstruction(address, word)
@@ -222,6 +249,10 @@ def decode(word, address=0):
                      {"bo": f["bo"], "bi": f["bi"], "lk": f["lk"]})
 
     if op == 31:
+        if (word & 0x7FF) in _VMX_LS_FORM:
+            return Instr(_VMX_LS_FORM[word & 0x7FF], address, word,
+                         {"vrt": f["rt"], "ra": f["ra"],
+                          "rb": f["rb"]})
         xo = f["xo"]
         if xo in (339, 467):  # mfspr / mtspr, spr field is split
             spr = ((word >> 11) & 31) * 32 + ((word >> 16) & 31)

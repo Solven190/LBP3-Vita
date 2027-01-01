@@ -13,9 +13,20 @@ for ps3recomp (MIT, study only, no code copied) is in
   multiply/divide, `fcmpu`/`fcmpo` (a NaN sets the unordered
   condition value), `frsp`, `fmr`/`fneg`/`fabs`, and the integer
   conversions `fctiw`/`fctiwz`/`fctid`/`fctidz`/`fcfid` with
-  documented saturation. The neighbouring rotate forms
+  documented saturation, and a VMX core: quadword `lvx`/`lvxl`/
+  `stvx`/`stvxl` (the effective address is aligned down to 16
+  bytes, lane 0 at the lowest address, bounds checked for the
+  whole quadword so a failed access changes nothing), single-
+  precision `vaddfp`/`vsubfp`, `vmaddfp`/`vnmsubfp` (VMX has no
+  plain float multiply; the multiply is fused and rounded once),
+  and `vor`, which is also the register move (`vmr`). Vector
+  registers hold lane bits, so load, store and move preserve NaN
+  payloads exactly; an arithmetic NaN payload is host-defined.
+  The neighbouring rotate forms
   (`rlwimi`, `rlwnm`, `rld*`), floating-point update forms, fused
-  multiply-add and FPSCR moves are not decoded yet; the
+  scalar multiply-add, FPSCR moves, integer vector arithmetic,
+  permute/select, vector element load/store and VSCR moves are
+  not decoded yet; the
   floating-point record form traps by name (`fpscr_record`)
   because CR1 comes from FPSCR, which is not modelled yet. An unknown
   encoding raises `UnknownInstruction` naming its address and word;
@@ -82,7 +93,7 @@ for ps3recomp (MIT, study only, no code copied) is in
   runs the dispatcher against it. The command line form writes
   the generated source only on success.
 
-Not yet: AltiVec/VMX, SPRs beyond LR/CTR, XER and overflow forms,
-FPSCR exception bits and rounding-mode control, and load/store
-update and string forms. Each arrives with its own tests, driven
-by what real code actually uses.
+Not yet: the rest of VMX, SPRs beyond LR/CTR, XER and overflow
+forms, FPSCR and VSCR exception bits and rounding-mode control,
+and load/store update and string forms. Each arrives with its own
+tests, driven by what real code actually uses.
