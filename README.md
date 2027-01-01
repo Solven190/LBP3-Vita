@@ -10,7 +10,8 @@ fit the Vita's memory.
 
 ## Status
 
-Phase 0: feasibility, toolchain and an emulator-proven test VPK.
+Phase 0: feasibility and toolchain. The toolchain test VPK builds with
+VitaSDK and runs in Vita3K; see [docs/STATUS.md](docs/STATUS.md).
 
 LittleBigPlanet 3 itself is not playable yet. No frame rate is promised
 before it is measured.
@@ -36,10 +37,13 @@ use C or C++ for direct control of memory, threads and NEON code paths.
 
 ## Plan
 
-See [docs/PLAN.md](docs/PLAN.md). Work proceeds phase by phase, each phase
-ending at a tested gate: feasibility, Linux proof, Vita engine and
-converter, one complete story level, the full story, then Create Mode,
-compatibility and online last.
+See [docs/PLAN.md](docs/PLAN.md) for the phase order,
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design,
+[docs/STATUS.md](docs/STATUS.md) for what is proven, and
+[CONTRIBUTING.md](CONTRIBUTING.md) for the working rules. Work proceeds
+phase by phase, each phase ending at a tested gate: feasibility, Linux
+proof, Vita engine and converter, one complete story level, the full
+story, then Create Mode, compatibility and online last.
 
 ## License
 
