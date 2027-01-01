@@ -100,7 +100,8 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   the generated source only on success.
 
 - `spu_decode.py` / `spu_lift.py` — an SPU core: immediate loads
-  (`il`, `ila`), word add/subtract immediate and register forms
+  (`il`, `ila`, `ilhu`/`iohl` forming a 32-bit constant from
+  unsigned halves), word add/subtract immediate and register forms
   (`ai`, `sfi`, `a`, `sf`), word logic register and immediate
   forms (`and`, `xor`, `nand`, `nor`, `or`, `andi`, `xori`,
   `ori`), bit select (`selb`), byte shuffle (`shufb`; each
@@ -144,9 +145,12 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   of each lane; there is no byte add/subtract in the SPU
   instruction set. The logical compares (`clgt`, `clgti`,
   `clgth`, `clgthi`) treat word and halfword elements as
-  unsigned, immediates sign-extended first. The remaining
-  byte logic forms and double-precision forms are not decoded
-  yet and trap by name.
+  unsigned, immediates sign-extended first. Byte logic
+  immediates (`andbi`/`orbi`/`xorbi`, low eight bits in every
+  byte) and `orhi` (immediate sign-extended to 16 bits into
+  each halfword) complete the immediate logic group; the
+  remaining halfword logic forms (`andhi`/`xorhi`), `ilh` and
+  double-precision forms are not decoded yet and trap by name.
   SPU single precision is not IEEE 754 (extended exponent range,
   flush behaviour); lifted float arithmetic is host float for now
   and exact Cell results are not claimed.

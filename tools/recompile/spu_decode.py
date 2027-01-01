@@ -85,12 +85,16 @@ _RR_FORM = {
 # 10-bit; for lqd/stqd it is the s14 displacement divided by 16.
 _RI10_FORM = {
     0x04: "ori",
+    0x05: "orhi",
+    0x06: "orbi",
     0x0C: "sfi",
     0x0D: "sfhi",
     0x14: "andi",
+    0x16: "andbi",
     0x1C: "ai",
     0x1D: "ahi",
     0x44: "xori",
+    0x46: "xorbi",
     0x4C: "cgti",
     0x4D: "cgthi",
     0x4E: "cgtbi",
@@ -107,13 +111,16 @@ _RI10_FORM = {
 }
 
 # RI16 format: 9-bit opcode -> mnemonic. Branch immediates are
-# signed word offsets from the branch address.
+# signed word offsets from the branch address; il sign-extends
+# its immediate, ilhu/iohl take it unsigned.
 _RI16_FORM = {
     0x060: "bra",
     0x062: "brasl",
     0x064: "br",
     0x066: "brsl",
     0x081: "il",
+    0x082: "ilhu",
+    0x0C1: "iohl",
 }
 
 # RI18 format: 7-bit opcode -> mnemonic.
@@ -162,6 +169,9 @@ def decode(word, address=0):
         if mnemonic == "il":
             return Instr(mnemonic, address, word,
                          {"rt": rt, "imm": imm})
+        if mnemonic in ("ilhu", "iohl"):
+            return Instr(mnemonic, address, word,
+                         {"rt": rt, "imm": (word >> 7) & 0xFFFF})
         base = address if mnemonic in ("br", "brsl") else 0
         return Instr(mnemonic, address, word,
                      {"rt": rt, "target": (base + 4 * imm) & 0xFFFFFFFF})

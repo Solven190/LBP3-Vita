@@ -32,6 +32,29 @@ def _emit(instr, targets, block=()):
     if m in ("il", "ila"):
         value = ops["imm"] & 0xFFFFFFFF
         return _lanes(f"{rt}[lane] = 0x{value:08x}u;")
+    if m == "ilhu":
+        # Unsigned immediate into the high half of each word.
+        value = (ops["imm"] & 0xFFFF) << 16
+        return _lanes(f"{rt}[lane] = 0x{value:08x}u;")
+    if m == "iohl":
+        # OR the unsigned immediate into the low half of rt
+        # itself; with ilhu this forms a full 32-bit constant.
+        return _lanes(f"{rt}[lane] = {rt}[lane] | "
+                      f"0x{ops['imm'] & 0xFFFF:04x}u;")
+    if m in ("andbi", "orbi", "xorbi"):
+        # The low eight bits of the immediate, in every byte.
+        byte = ops["imm"] & 0xFF
+        rep = byte * 0x01010101
+        oper = {"andbi": "&", "orbi": "|", "xorbi": "^"}[m]
+        src = f"{_reg(ops['ra'])}[lane]"
+        return _lanes(f"{rt}[lane] = {src} {oper} 0x{rep:08x}u;")
+    if m == "orhi":
+        # Immediate sign-extended to 16 bits, ORed into each
+        # halfword of the source.
+        half = ops["imm"] & 0xFFFF
+        rep = (half << 16) | half
+        src = f"{_reg(ops['ra'])}[lane]"
+        return _lanes(f"{rt}[lane] = {src} | 0x{rep:08x}u;")
     if m in ("andi", "xori"):
         imm = ops["imm"] & 0xFFFFFFFF
         src = f"{_reg(ops['ra'])}[lane]"

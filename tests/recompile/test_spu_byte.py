@@ -183,9 +183,9 @@ class SpuByteTests(unittest.TestCase):
         self.assertEqual(decode(clgtbi(1, 2, -512), BASE).ops["imm"],
                          -512)
         # Adjacent forms stay unknown, named by address and word:
-        # the would-be byte add (no such instruction), orbi
+        # the would-be byte add (no such instruction), andhi
         # (RI10) and cntb (RR).
-        for word in (rr(0x0D0, 1, 2, 3), ri10(0x06, 1, 2, 0),
+        for word in (rr(0x0D0, 1, 2, 3), ri10(0x15, 1, 2, 0),
                      rr(0x2A4, 1, 2, 3)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)

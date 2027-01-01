@@ -294,7 +294,7 @@ class SpuTests(unittest.TestCase):
         # Halfword-shift and double-precision forms are not
         # decoded yet: unknown, named by address and word.
         for word in (rr(0x2A5, 1, 2, 3),      # clz, not yet
-                     rr(0x20B, 1, 2, 3),      # RRR-shaped, not shufb
+                     ri16(0x083, 1, 0),       # ilh, not yet
                      0xFFFFFFFF,
                      rr(0x05D, 1, 2, 3)):     # rothm, not yet
             with self.assertRaises(UnknownInstruction) as ctx:
