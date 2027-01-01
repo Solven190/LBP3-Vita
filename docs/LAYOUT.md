@@ -10,7 +10,7 @@ through the interface named here.
 tools/
   inspect/     reads a game folder or ISO, reports its contents
   elf/         analyzes a decrypted executable and its PRX tables,
-               names a SELF as such
+               loads segments and applies relocations, names a SELF
   extract/     unpacks the user's copy into a working tree
   recompile/   drives PPU and SPU static recompilation to C/C++
   bake/        textures, geometry, audio and level data to Vita packs

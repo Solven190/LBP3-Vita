@@ -21,6 +21,14 @@ NIDs are reported as numbers only; no NID name table is included.
 Truncated tables, tables outside the file and absurd counts are named
 as errors and not followed.
 
+`load_image.py` beside it loads the PT_LOAD segments into a bounded
+guest image (zero-filled tail, capacity checked, overlaps named) and
+applies SCE PPU relocations atomically: NONE, ADDR32, ADDR16_LO/HI/HA
+and REL24/REL14, with the documented segment-base-plus-addend value.
+Any error returns no image rather than a partial one; unknown types,
+TOC-relative types, standard RELA entries, targets outside the image
+and patches outside their segment are named, not guessed.
+
 A signed or encrypted SELF container is recognised by its magic and
 reported by name. This tool holds no keys and decrypts nothing; a SELF
 file must be decrypted by the copy's owner before analysis.

@@ -308,7 +308,7 @@ def parse_prx(data, phdrs, sections, e_type, errors):
     return {"info": info, "exports": exports, "imports": imports}
 
 
-def _parse_rela_table(data, offset, size, source, phnum, errors):
+def _parse_rela_table(data, offset, size, source, phnum, errors, kind):
     entries = []
     if size % RELA_SIZE:
         errors.append(
@@ -329,15 +329,22 @@ def _parse_rela_table(data, offset, size, source, phnum, errors):
             ">QQq", data, offset + i * RELA_SIZE)
         r_type = r_info & 0xFFFFFFFF
         r_sym = r_info >> 32
+        # Documented SCE encoding: low byte is the segment to patch,
+        # the next bits are the segment whose base the addend uses,
+        # and the top bit is set on early files for an unknown reason.
         patched_segment = r_sym & 0xFF
-        symbol_segment = (r_sym >> 8) & 0xFF
-        if patched_segment >= phnum or symbol_segment >= phnum:
+        symbol_segment = (r_sym >> 8) & 0x7FFFFF
+        unknown_flag = bool(r_sym & 0x80000000)
+        if kind == "sce_ppu" and \
+                (patched_segment >= phnum or symbol_segment >= phnum):
             errors.append(
                 f"{source} relocation {i} segment index "
                 f"patched={patched_segment} symbol={symbol_segment} "
                 f"outside {phnum} program headers")
         entries.append({
             "source": source,
+            "kind": kind,
+            "unknown_flag": unknown_flag,
             "offset": r_offset,
             "type": RELA_TYPE_NAMES.get(r_type, r_type),
             "type_id": r_type,
@@ -355,7 +362,8 @@ def parse_relocations(data, phdrs, sections, errors):
         if segment["type_id"] == PT_SCE_PPURELA and segment["filesz"]:
             entries += _parse_rela_table(
                 data, segment["offset"], segment["filesz"],
-                f"segment {segment['index']}", len(phdrs), errors)
+                f"segment {segment['index']}", len(phdrs), errors,
+                "sce_ppu")
     for section in sections:
         if section["type_id"] in (SHT_RELA, SHT_SCE_PPURELA) and section["size"]:
             if section["entsize"] and section["entsize"] != RELA_SIZE:
@@ -363,7 +371,9 @@ def parse_relocations(data, phdrs, sections, errors):
                     f"section {section['name']} relocation entry size "
                     f"{section['entsize']} is not {RELA_SIZE}")
                 continue
+            kind = "sce_ppu" if section["type_id"] == SHT_SCE_PPURELA \
+                else "standard"
             entries += _parse_rela_table(
                 data, section["offset"], section["size"],
-                f"section {section['name']}", len(phdrs), errors)
+                f"section {section['name']}", len(phdrs), errors, kind)
     return entries
