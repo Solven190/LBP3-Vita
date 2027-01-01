@@ -294,6 +294,47 @@ def _emit(instr, targets, block=()):
                 "clgti": f"{a} > 0x{imm:08x}u"}.get(m) or (
             f"std::bit_cast<std::int32_t>({a}) > {ops['imm']}")
         return _lanes(f"{rt}[lane] = ({cond}) ? 0xFFFFFFFFu : 0u;")
+    if m == "clz":
+        # Leading zeros per word; a zero word gives 32.
+        a = f"{_reg(ops['ra'])}[lane]"
+        return _lanes(
+            f"{rt}[lane] = static_cast<std::uint32_t>("
+            f"std::countl_zero({a}));")
+    if m == "cntb":
+        # Ones per byte, each count in its own byte.
+        a = f"{_reg(ops['ra'])}[lane]"
+        parts = [f"(static_cast<std::uint32_t>(std::popcount("
+                 f"({a} >> {shift}) & 0xFFu)) << {shift})"
+                 for shift in (24, 16, 8, 0)]
+        return _lanes(f"{rt}[lane] = " + " | ".join(parts) + ";")
+    if m == "xsbh":
+        # Sign-extend the low byte of each halfword to 16 bits;
+        # the high byte of each half is overwritten by the sign.
+        a = f"{_reg(ops['ra'])}[lane]"
+        def ext(shift):
+            return (f"std::bit_cast<std::uint32_t>("
+                    f"std::bit_cast<std::int32_t>(({a} >> {shift}) "
+                    f"<< 24) >> 24) & 0xFFFFu")
+        return _lanes(
+            f"{rt}[lane] = (({ext(16)}) << 16) | ({ext(0)});")
+    if m == "xshw":
+        # Sign-extend the low halfword of each word to 32 bits.
+        a = f"{_reg(ops['ra'])}[lane]"
+        return _lanes(
+            f"{rt}[lane] = std::bit_cast<std::uint32_t>("
+            f"std::bit_cast<std::int32_t>({a} << 16) >> 16);")
+    if m == "xswd":
+        # Sign-extend the low word of each doubleword to 64
+        # bits: the left word becomes all sign bits. Sources
+        # are read before either write, so aliasing is safe.
+        src = _reg(ops["ra"])
+        return [
+            f"{{ std::uint32_t lo0 = {src}[1], lo1 = {src}[3];",
+            f"  {rt}[0] = (lo0 >> 31) ? 0xFFFFFFFFu : 0u;",
+            f"  {rt}[1] = lo0;",
+            f"  {rt}[2] = (lo1 >> 31) ? 0xFFFFFFFFu : 0u;",
+            f"  {rt}[3] = lo1; }}",
+        ]
     if m in ("fa", "fs", "fm"):
         # Host float arithmetic. SPU single precision has an
         # extended exponent range and flush behaviour that are

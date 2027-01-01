@@ -151,6 +151,11 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   each halfword) complete the immediate logic group; the
   remaining halfword logic forms (`andhi`/`xorhi`), `ilh` and
   double-precision forms are not decoded yet and trap by name.
+  Count and sign-extend forms (`clz` per word, zero giving 32;
+  `cntb` ones per byte; `xsbh` low byte of each halfword to
+  16 bits, `xshw` low halfword of each word to 32 bits, `xswd`
+  low word of each doubleword to 64 bits with the sign filling
+  the left word) take a single source register.
   SPU single precision is not IEEE 754 (extended exponent range,
   flush behaviour); lifted float arithmetic is host float for now
   and exact Cell results are not claimed.
