@@ -165,8 +165,13 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `shlqby`/`shlqbyi` shifting left by the low five, sixteen or
   more giving zero for both shifts) move the whole sixteen
   bytes, byte 0 the most significant byte of word element 0,
-  register counts read from that element only; the by-bits
-  quadword forms stay named unknowns. Double-precision forms
+  register counts read from that element only. Quadword
+  rotate-by-bits forms (`rotqbi`/`rotqbii` rotating left and
+  `shlqbi`/`shlqbii` shifting left by the low three count bits,
+  `rotqmbi`/`rotqmbii` shifting right by the two's complement
+  of the low three count bits) move the whole 128 bits the
+  same way, immediates the documented u3/s3 values.
+  Double-precision forms
   are not decoded yet and trap by name.
   Count and sign-extend forms (`clz` per word, zero giving 32;
   `cntb` ones per byte; `xsbh` low byte of each halfword to

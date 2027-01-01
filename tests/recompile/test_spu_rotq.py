@@ -127,12 +127,10 @@ class SpuRotqTests(unittest.TestCase):
         self.assertEqual(decode(rotqbyi(1, 2, -4), BASE).ops["imm"], -4)
         self.assertEqual(decode(rotqmbyi(1, 2, -16), BASE).ops["imm"], -16)
         self.assertEqual(decode(shlqbyi(1, 2, 31), BASE).ops["imm"], 31)
-        # Adjacent forms stay unknown, named by address and word:
-        # the by-bits quadword forms and the reserved slot
-        # between rotqmby and shlqby.
-        for word in (rr(0x1D8, 1, 2, 3), rr(0x1D9, 1, 2, 3),
-                     rr(0x1DB, 1, 2, 3), rr(0x1DE, 1, 2, 3),
-                     ri7(0x1F8, 1, 2, 1), ri7(0x1FE, 1, 2, 1)):
+        # Adjacent reserved slots stay unknown, named by
+        # address and word.
+        for word in (rr(0x1DA, 1, 2, 3), rr(0x1DE, 1, 2, 3),
+                     ri7(0x1FA, 1, 2, 1), ri7(0x1FE, 1, 2, 1)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

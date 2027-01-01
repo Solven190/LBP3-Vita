@@ -192,6 +192,48 @@ def _emit(instr, targets, block=()):
             f"  for (int lane = 0; lane < 4; ++lane) "
             f"{rt}[lane] = out[lane]; }}",
         ]
+    if m in ("rotqbi", "rotqbii", "rotqmbi", "rotqmbii",
+             "shlqbi", "shlqbii"):
+        # The whole quadword moves by bits, word element 0 the
+        # most significant word. rotqbi rotates left and shlqbi
+        # shifts left by the low three count bits; rotqmbi
+        # shifts right by the two's complement of the low three
+        # count bits. Register counts come from word element 0
+        # only. The source is snapshotted and the count read
+        # before any write, so an aliased target is safe. A
+        # zero count is guarded: shifting a word by 32 would
+        # be undefined in the generated C++.
+        if m in ("rotqbi", "shlqbi"):
+            count = f"({_reg(ops['rb'])}[0] & 7u)"
+        elif m == "rotqmbi":
+            count = f"((0u - {_reg(ops['rb'])}[0]) & 7u)"
+        elif m == "rotqmbii":
+            count = f"{(-ops['imm']) & 7}u"
+        else:
+            count = f"{ops['imm'] & 7}u"
+        src = ", ".join(f"{_reg(ops['ra'])}[{i}]" for i in range(4))
+        lines = ["{ std::uint32_t src[4] = {" + src + "};",
+                 f"  std::uint32_t n = {count};",
+                 "  std::uint32_t out[4];"]
+        for lane in range(4):
+            if m in ("rotqmbi", "rotqmbii"):
+                carry = (f"(src[{lane - 1}] << (32u - n))"
+                         if lane else "0u")
+                expr = f"(src[{lane}] >> n) | {carry}"
+            else:
+                if lane < 3:
+                    carry = f"(src[{lane + 1}] >> (32u - n))"
+                elif m in ("rotqbi", "rotqbii"):
+                    carry = "(src[0] >> (32u - n))"
+                else:
+                    carry = "0u"
+                expr = f"(src[{lane}] << n) | {carry}"
+            lines.append(
+                f"  out[{lane}] = n ? ({expr}) : src[{lane}];")
+        lines.append(
+            f"  for (int lane = 0; lane < 4; ++lane) "
+            f"{rt}[lane] = out[lane]; }}")
+        return lines
     if m in ("rotqby", "rotqmby", "shlqby",
              "rotqbyi", "rotqmbyi", "shlqbyi"):
         # The whole quadword moves by bytes, byte 0 the most

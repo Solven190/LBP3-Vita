@@ -85,6 +85,9 @@ _RR_FORM = {
     0x2AE: "xshw",
     0x2B4: "cntb",
     0x2B6: "xsbh",
+    0x1D8: "rotqbi",
+    0x1D9: "rotqmbi",
+    0x1DB: "shlqbi",
     0x1DC: "rotqby",
     0x1DD: "rotqmby",
     0x1DF: "shlqby",
@@ -157,6 +160,9 @@ _RI7_FORM = {
     0x07D: "rotmhi",
     0x07E: "rotmahi",
     0x07F: "shlhi",
+    0x1F8: "rotqbii",
+    0x1F9: "rotqmbii",
+    0x1FB: "shlqbii",
     0x1FC: "rotqbyi",
     0x1FD: "rotqmbyi",
     0x1FF: "shlqbyi",
@@ -216,8 +222,15 @@ def decode(word, address=0):
     op11 = word >> 21
     if op11 in _RI7_FORM:
         mnemonic = _RI7_FORM[op11]
-        imm = rb & 0x3F if mnemonic in ("shli", "shlhi", "shlqbyi") \
-            else _sign(rb, 7)
+        if mnemonic in ("rotqbii", "shlqbii"):
+            # Documented u3 count in the low immediate bits.
+            imm = rb & 7
+        elif mnemonic == "rotqmbii":
+            # Documented s3 count in the low immediate bits.
+            imm = _sign(rb & 7, 3)
+        else:
+            imm = rb & 0x3F if mnemonic in (
+                "shli", "shlhi", "shlqbyi") else _sign(rb, 7)
         return Instr(mnemonic, address, word,
                      {"rt": rt, "ra": ra, "imm": imm})
     if op11 == 0x001:
