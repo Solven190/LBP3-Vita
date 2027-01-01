@@ -104,8 +104,12 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   local store whose size the caller chooses (256 KB on hardware).
   An indirect branch to an address inside the lifted block resumes
   there, so call and return work within one chunk; anything else
-  sets `pc` and returns. Multiply, shuffle, channel, DMA and
-  double-precision forms are not decoded yet and trap by name.
+  sets `pc` and returns. Channel instructions (`rdch`, `wrch`,
+  `rchcnt`) lift against the MFC model in
+  `engine/spu/spu_dma.hpp` when the caller binds one; with none
+  bound they trap by name (`channel_unavailable`). Multiply,
+  shuffle and double-precision forms are not decoded yet and
+  trap by name.
   SPU single precision is not IEEE 754 (extended exponent range,
   flush behaviour); lifted float arithmetic is host float for now
   and exact Cell results are not claimed.
@@ -138,9 +142,25 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   overlapping segments are named errors; unreachable words are
   data and are never decoded. `lift_image_dispatch` lifts an
   extracted image whole, where `lift_image` lifts one segment.
+  The dispatcher passes the caller's MFC model to every chunk,
+  so channel and DMA work crosses segments like calls do.
+- SPU channels and DMA (`engine/spu/spu_dma.hpp`) — the MFC
+  command-parameter channels (local-store address, effective
+  address high/low, size, tag, command) issue GET/PUT transfers
+  between the bounded local store and the bounded guest arena,
+  and tag-group completion is waited on through the tag mask,
+  tag update and tag status channels. Documented sizes only:
+  1/2/4/8 bytes naturally aligned with matching low address
+  bits, or a multiple of 16 up to 16 KB with both addresses
+  16-byte aligned. Every request is validated whole before a
+  byte moves, so an out-of-bounds, misaligned or unsupported
+  request is refused by name with no partial write. Transfers
+  complete synchronously, so fence/barrier variants share the
+  plain command; list DMA, atomic commands, mailboxes, signals
+  and asynchronous timing are not modelled and refuse by name.
 
 Not yet: the rest of VMX and SPU, SPRs beyond LR/CTR, XER and
 overflow forms, FPSCR and VSCR exception bits and rounding-mode
-control, load/store update and string forms, and SPU DMA/channels.
-Each arrives with its own tests, driven by what real code
-actually uses.
+control, load/store update and string forms, and SPU list DMA,
+mailboxes, signals and SPURS. Each arrives with its own tests,
+driven by what real code actually uses.

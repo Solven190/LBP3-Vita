@@ -40,7 +40,7 @@ struct SpuState {
 
 // Bounded local store. The real SPU store is 256 KB; the size is
 // the caller's choice so tests can use a small one and the budget
-// stays explicit. DMA and channels are not modelled yet.
+// stays explicit. DMA and channels live in spu_dma.hpp.
 class LocalStore {
 public:
     explicit LocalStore(std::size_t capacity) : bytes_(capacity) {}

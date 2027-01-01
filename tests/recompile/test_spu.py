@@ -210,8 +210,11 @@ def run_generated(words, reg_bits, memory):
     main = f"""
 #include <cstdint>
 #include <cstdio>
+#include "spu/spu_dma.hpp"
 #include "spu/spu_state.hpp"
-namespace lbp3::spu {{ void lifted(SpuState&, LocalStore&); }}
+namespace lbp3::spu {{
+void lifted(SpuState&, LocalStore&, SpuMfc* = nullptr);
+}}
 int main() {{
     lbp3::LocalStore store({len(memory)});
     unsigned char bytes[] = {{{mem_init}}};

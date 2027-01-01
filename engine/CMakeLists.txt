@@ -13,6 +13,7 @@ add_library(lbp3-runtime
   platform/linux/linux_platform.cpp
   runtime.cpp
   services/files.cpp
+  spu/spu_dma.cpp
 )
 target_include_directories(lbp3-runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(lbp3-runtime PRIVATE -Wall -Wextra -Werror)

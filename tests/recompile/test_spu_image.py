@@ -116,8 +116,11 @@ class SpuImageTests(unittest.TestCase):
         main = f"""
 #include <cstdint>
 #include <cstdio>
+#include "spu/spu_dma.hpp"
 #include "spu/spu_state.hpp"
-namespace lbp3::spu {{ void spu_entry(SpuState&, LocalStore&); }}
+namespace lbp3::spu {{
+void spu_entry(SpuState&, LocalStore&, SpuMfc* = nullptr);
+}}
 int main() {{
     lbp3::LocalStore store(256);
     unsigned char bytes[] = {{{", ".join(str(b) for b in store)}}};

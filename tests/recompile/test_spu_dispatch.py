@@ -76,10 +76,11 @@ def main_for(pc, link, exit_pc=0x200, steps=None):
     return f"""
 #include <cstdint>
 #include <cstdio>
+#include "spu/spu_dma.hpp"
 #include "spu/spu_state.hpp"
 namespace lbp3::spu {{
 void spu_dispatch(SpuState&, LocalStore&, std::uint32_t,
-                  std::uint64_t = 1000000);
+                  std::uint64_t = 1000000, SpuMfc* = nullptr);
 }}
 int main() {{
     lbp3::LocalStore store(512);

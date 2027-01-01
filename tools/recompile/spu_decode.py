@@ -27,7 +27,8 @@ class Instr:
 
     def text(self):
         parts = [self.mnemonic]
-        for key in ("rt", "ra", "rb", "imm", "disp", "target"):
+        for key in ("rt", "ra", "rb", "imm", "disp", "target",
+                    "channel"):
             if key in self.ops:
                 parts.append(f"{key}={self.ops[key]}")
         return " ".join(parts)
@@ -37,12 +38,15 @@ def _sign(value, bits):
     return value - (1 << bits) if value >> (bits - 1) else value
 
 
-# RR format: 11-bit opcode -> mnemonic. Multiply, shuffle, channel
-# and double-precision forms are not decoded yet.
+# RR format: 11-bit opcode -> mnemonic. Multiply, shuffle and
+# double-precision forms are not decoded yet.
 _RR_FORM = {
+    0x00D: "rdch",
+    0x00F: "rchcnt",
     0x040: "sf",
     0x041: "or",
     0x0C0: "a",
+    0x10D: "wrch",
     0x1A8: "bi",
     0x1A9: "bisl",
     0x2C4: "fa",
@@ -113,6 +117,12 @@ def decode(word, address=0):
         if mnemonic in ("bi", "bisl"):
             return Instr(mnemonic, address, word,
                          {"rt": rt, "ra": ra})
+        if mnemonic in ("rdch", "rchcnt", "wrch"):
+            # The channel number sits in the ra field; the bits
+            # between opcode and channel are ignored, as
+            # documented. wrch reads rt, the others write it.
+            return Instr(mnemonic, address, word,
+                         {"rt": rt, "channel": ra})
         return Instr(mnemonic, address, word,
                      {"rt": rt, "ra": ra, "rb": rb})
 
