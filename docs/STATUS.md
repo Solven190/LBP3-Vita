@@ -12,9 +12,15 @@ Updated 2027-01-01.
 - The toolchain test in `tests/toolchain` builds a VPK, installs in
   Vita3K, draws 600 frames, writes a log and a marker file, and exits
   cleanly. Screenshot and log were checked.
-- Remaining in this phase: a written memory and performance budget for
-  the first vertical slice, and a synthetic shader experiment to settle
-  the GXP shader path.
+- Memory and performance budget written in
+  [docs/BUDGET.md](BUDGET.md): 320 MB main and 104 MB CDRAM design
+  ceilings, a 33.3 ms frame split, and dynamic resolution steps.
+- Shader path settled by experiment: Sony's compiler and runtime module
+  are unavailable here, and the open `vcg` compiler compiled custom
+  shaders that drew 600 frames in Vita3K. The test is in
+  `tests/shader`.
+- Phase 0 is closed. Phase 1 starts with the work that needs no game
+  files; proving the game itself needs a legally owned PS3 copy.
 
 ## Not proven yet
 

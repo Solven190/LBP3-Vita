@@ -10,8 +10,9 @@ fit the Vita's memory.
 
 ## Status
 
-Phase 0: feasibility and toolchain. The toolchain test VPK builds with
-VitaSDK and runs in Vita3K; see [docs/STATUS.md](docs/STATUS.md).
+Phase 0 is closed: feasibility, toolchain, budget and shader path are
+proven on the emulator. Phase 1 is next; see
+[docs/STATUS.md](docs/STATUS.md).
 
 LittleBigPlanet 3 itself is not playable yet. No frame rate is promised
 before it is measured.
