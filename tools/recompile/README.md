@@ -129,7 +129,16 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `cflts`/`cfltu` (multiplied by 2**scale, truncated, saturated
   to the signed/unsigned range; scale from the I8 field, valid
   0..127, outside that a named `scale_undefined` trap writing
-  nothing), quadword local-store `lqd`/`stqd` (effective
+  nothing), single-precision estimates `frest`/`frsqest` and
+  interpolation `fi` (documented sign/exponent/13-bit base/
+  10-bit step format; the estimate packs a zero step and rounds
+  the base, so the relative error against the true reciprocal
+  or reciprocal square root is at most 2**-14 in the normal
+  range, exact Cell table results not claimed; zero-exponent
+  inputs give the maximum sfp magnitude and results below
+  2**-126 flush to signed zero; `fi` evaluates the documented
+  equation exactly, rounding to nearest even), quadword
+  local-store `lqd`/`stqd` (effective
   address aligned down to 16 bytes, bounds checked for the whole
   quadword so a failed access changes nothing), and branches
   (`br`/`bra`/`brsl`/`brasl`, conditional `brz`/`brnz` testing

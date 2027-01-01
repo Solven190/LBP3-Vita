@@ -745,6 +745,106 @@ def _emit(instr, targets, block=()):
                     f"? 0xFFFFFFFFu : static_cast<std::uint32_t>("
                     f"{product}))")
         return _lanes(f"{rt}[lane] = {expr};")
+    if m in ("frest", "frsqest", "fi"):
+        # Documented base/step format: sign, biased exponent,
+        # 13-bit base fraction, 10-bit step fraction; fi
+        # computes sign * (1.base - 0.000step * Y) scaled by
+        # the exponent, Y the low 19 bits of ra as a fraction.
+        # Estimates are approximations by design and exact
+        # Cell table results are not claimed: the estimate
+        # packs a zero step and rounds the base to 13 fraction
+        # bits, so where the true reciprocal or reciprocal
+        # square root is in the normal range the relative
+        # error of the estimate and of the following fi is at
+        # most 2**-14. A zero-exponent input gives the maximum
+        # sfp magnitude, as in the documented divide-by-zero
+        # sequence; a result below 2**-126 flushes to signed
+        # zero. fi evaluates the documented equation exactly
+        # in integer arithmetic, rounding to nearest even.
+        # Each lane reads its inputs before the write, so an
+        # aliased target is safe.
+        a = f"{_reg(ops['ra'])}[lane]"
+        if m == "fi":
+            b = f"{_reg(ops['rb'])}[lane]"
+            return [
+                "for (int lane = 0; lane < 4; ++lane) {",
+                f"    std::uint32_t a = {a};",
+                f"    std::uint32_t b = {b};",
+                "    std::uint64_t n = "
+                "(static_cast<std::uint64_t>("
+                "8192u + ((b >> 10) & 0x1FFFu)) << 19) - "
+                "static_cast<std::uint64_t>(b & 0x3FFu) * "
+                "(a & 0x7FFFFu);",
+                "    std::uint32_t sign = b & 0x80000000u;",
+                "    if (n == 0) {",
+                f"        {rt}[lane] = sign;",
+                "        continue;",
+                "    }",
+                "    int shift = 63 - std::countl_zero(n);",
+                "    int field = shift + "
+                "static_cast<int>((b >> 23) & 0xFFu) - 32;",
+                "    if (field < 1) {",
+                f"        {rt}[lane] = sign;",
+                "        continue;",
+                "    }",
+                "    std::uint64_t frac = n;",
+                "    if (shift > 23) {",
+                "        int drop = shift - 23;",
+                "        std::uint64_t kept = n >> drop;",
+                "        std::uint64_t rest = n - (kept << drop);",
+                "        std::uint64_t half = "
+                "std::uint64_t{1} << (drop - 1);",
+                "        if (rest > half || "
+                "(rest == half && (kept & 1u))) {",
+                "            ++kept;",
+                "        }",
+                "        frac = kept;",
+                "    } else {",
+                "        frac = n << (23 - shift);",
+                "    }",
+                "    if (frac == (std::uint64_t{1} << 24)) {",
+                "        frac >>= 1;",
+                "        ++field;",
+                "    }",
+                f"    {rt}[lane] = sign | "
+                "(static_cast<std::uint32_t>(field) << 23) | "
+                "static_cast<std::uint32_t>(frac & 0x7FFFFFu);",
+                "}",
+            ]
+        sign_expr = f"({a} & 0x80000000u)" if m == "frest" else "0u"
+        target = ("1.0 / x" if m == "frest"
+                  else "1.0 / std::sqrt(x)")
+        return [
+            "for (int lane = 0; lane < 4; ++lane) {",
+            f"    std::uint32_t a = {a};",
+            f"    std::uint32_t sign = {sign_expr};",
+            "    std::uint32_t exp = (a >> 23) & 0xFFu;",
+            "    if (exp == 0) {",
+            f"        {rt}[lane] = sign | 0x7FFFFFFFu;",
+            "        continue;",
+            "    }",
+            "    double x = std::ldexp(1.0 + "
+            "static_cast<double>(a & 0x7FFFFFu) / 8388608.0, "
+            "static_cast<int>(exp) - 127);",
+            f"    double t = {target};",
+            "    if (t < std::ldexp(1.0, -126)) {",
+            f"        {rt}[lane] = sign;",
+            "        continue;",
+            "    }",
+            "    int e2 = 0;",
+            "    double mantissa = std::frexp(t, &e2);",
+            "    int field = e2 - 1 + 127;",
+            "    long base = std::lround("
+            "(2.0 * mantissa - 1.0) * 8192.0);",
+            "    if (base == 8192) {",
+            "        base = 0;",
+            "        ++field;",
+            "    }",
+            f"    {rt}[lane] = sign | "
+            "(static_cast<std::uint32_t>(field) << 23) | "
+            "(static_cast<std::uint32_t>(base) << 10);",
+            "}",
+        ]
     if m in ("lqd", "stqd"):
         ea = f"({_reg(ops['ra'])}[0] + {ops['disp']})"
         if m == "lqd":

@@ -128,6 +128,9 @@ _RR_FORM = {
     0x2CB: "dfcmgt",
     0x3B9: "frds",
     0x3B8: "fesd",
+    0x1B8: "frest",
+    0x1B9: "frsqest",
+    0x3D4: "fi",
 }
 
 # Convert format: 10-bit opcode, then an I8 scale field. The
@@ -298,7 +301,7 @@ def decode(word, address=0):
                         "xsbh", "xshw", "xswd",
                         "fsm", "fsmh", "fsmb",
                         "gb", "gbh", "gbb",
-                        "frds", "fesd"):
+                        "frds", "fesd", "frest", "frsqest"):
             # Single-source forms; the rb field is unused.
             return Instr(mnemonic, address, word,
                          {"rt": rt, "ra": ra})
