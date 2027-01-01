@@ -161,9 +161,9 @@ class SpuHlogicTests(unittest.TestCase):
                          -512)
         self.assertEqual(decode(rotmahi(1, 2, -16), BASE).ops["imm"],
                          -16)
-        # Neighbours stay unknown: rotmh/rotmhi (masked logical
-        # halfword) are not in this group.
-        for word in (rr(0x05D, 1, 2, 3), ri7(0x07D, 1, 2, -1)):
+        # Neighbours stay unknown: the would-be byte add
+        # (no such instruction) and an unused RR encoding.
+        for word in (rr(0x0D0, 1, 2, 3), rr(0x2A4, 1, 2, 3)):
             with self.assertRaises(UnknownInstruction):
                 decode(word, BASE)
 

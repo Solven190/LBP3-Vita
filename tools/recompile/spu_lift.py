@@ -32,6 +32,11 @@ def _emit(instr, targets, block=()):
     if m in ("il", "ila"):
         value = ops["imm"] & 0xFFFFFFFF
         return _lanes(f"{rt}[lane] = 0x{value:08x}u;")
+    if m == "ilh":
+        # Unsigned immediate into every halfword.
+        half = ops["imm"] & 0xFFFF
+        value = (half << 16) | half
+        return _lanes(f"{rt}[lane] = 0x{value:08x}u;")
     if m == "ilhu":
         # Unsigned immediate into the high half of each word.
         value = (ops["imm"] & 0xFFFF) << 16
@@ -56,14 +61,15 @@ def _emit(instr, targets, block=()):
         oper = {"orhi": "|", "andhi": "&", "xorhi": "^"}[m]
         src = f"{_reg(ops['ra'])}[lane]"
         return _lanes(f"{rt}[lane] = {src} {oper} 0x{rep:08x}u;")
-    if m in ("shlh", "roth", "rotmah",
-             "shlhi", "rothi", "rotmahi"):
+    if m in ("shlh", "roth", "rotmah", "rotmh",
+             "shlhi", "rothi", "rotmahi", "rotmhi"):
         # Independent count per halfword. shlh/shlhi use the
         # low five count bits, 16 or more giving zero;
         # roth/rothi rotate by the low four bits; rotmah and
         # rotmahi shift arithmetically right by the two's
         # complement of the low five count bits, 16 or more
-        # giving the sign fill.
+        # giving the sign fill; rotmh/rotmhi are the logical
+        # twin, 16 or more giving zero.
         a = f"{_reg(ops['ra'])}[lane]"
         def half(shift, count):
             value = f"(({a} >> {shift}) & 0xFFFFu)"
@@ -76,6 +82,9 @@ def _emit(instr, targets, block=()):
                         f"({value}), static_cast<int>("
                         f"(-static_cast<int>({count})) & 15))")
             amount = f"((0u - ({count})) & 31u)"
+            if m in ("rotmh", "rotmhi"):
+                return (f"(({amount} < 16u) ? "
+                        f"({value} >> {amount}) : 0u)")
             return (f"(({amount} < 16u) ? std::bit_cast<"
                     f"std::uint32_t>(std::bit_cast<std::int32_t>"
                     f"({value} << 16) >> static_cast<int>"

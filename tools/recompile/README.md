@@ -100,8 +100,8 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   the generated source only on success.
 
 - `spu_decode.py` / `spu_lift.py` — an SPU core: immediate loads
-  (`il`, `ila`, `ilhu`/`iohl` forming a 32-bit constant from
-  unsigned halves), word add/subtract immediate and register forms
+  (`il`, `ila`, `ilh` into every halfword, `ilhu`/`iohl`
+  forming a 32-bit constant from unsigned halves), word add/subtract immediate and register forms
   (`ai`, `sfi`, `a`, `sf`), word logic register and immediate
   forms (`and`, `xor`, `nand`, `nor`, `or`, `andi`, `xori`,
   `ori`), bit select (`selb`), byte shuffle (`shufb`; each
@@ -153,14 +153,13 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   byte) and halfword logic immediates (`orhi`/`andhi`/`xorhi`,
   immediate sign-extended to 16 bits into each halfword)
   complete the immediate logic group. Halfword shift/rotate
-  forms (`shlh`/`shlhi`, `roth`/`rothi`, `rotmah`/`rotmahi`)
-  take an independent count per halfword: shift counts are the
-  low five bits and 16 or more gives zero, rotate counts the
-  low four bits, and the masked arithmetic form shifts right
-  by the two's complement of the low five count bits with sign
-  fill at 16 or more. `ilh`, the masked logical halfword forms
-  (`rotmh`/`rotmhi`) and double-precision forms are not decoded
-  yet and trap by name.
+  forms (`shlh`/`shlhi`, `roth`/`rothi`, `rotmah`/`rotmahi`,
+  `rotmh`/`rotmhi`) take an independent count per halfword:
+  shift counts are the low five bits and 16 or more gives zero,
+  rotate counts the low four bits, and the masked forms shift
+  right by the two's complement of the low five count bits,
+  sign fill (arithmetic) or zero (logical) at 16 or more.
+  Double-precision forms are not decoded yet and trap by name.
   Count and sign-extend forms (`clz` per word, zero giving 32;
   `cntb` ones per byte; `xsbh` low byte of each halfword to
   16 bits, `xshw` low halfword of each word to 32 bits, `xswd`

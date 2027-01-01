@@ -294,9 +294,9 @@ class SpuTests(unittest.TestCase):
         # Halfword-shift and double-precision forms are not
         # decoded yet: unknown, named by address and word.
         for word in (rr(0x1B6, 1, 2, 3),      # fsmb, not yet
-                     ri16(0x083, 1, 0),       # ilh, not yet
+                     ri16(0x065, 1, 0),       # fsmbi, not yet
                      0xFFFFFFFF,
-                     rr(0x05D, 1, 2, 3)):     # rothm, not yet
+                     rr(0x0D0, 1, 2, 3)):     # byte add, none such
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)
