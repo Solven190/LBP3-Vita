@@ -215,6 +215,44 @@ def _emit(instr, targets, block=()):
             f"  for (int lane = 0; lane < 4; ++lane) "
             f"{rt}[lane] = out[lane]; }}",
         ]
+    if m in ("cbd", "cbx", "chd", "chx",
+             "cwd", "cwx", "cdd", "cdx"):
+        # Generate-controls forms: the base mask selects rb
+        # bytes 0x10..0x1F in shufb, and the aligned low four
+        # address bits place the insertion controls over it:
+        # 0x03 for a byte, 0x02 0x03 for a halfword,
+        # 0x00..0x03 for a word, 0x00..0x07 for a doubleword.
+        # The address is the preferred slot of ra plus the
+        # preferred slot of rb (x-forms) or the signed I7
+        # offset (d-forms), read before any write, so an
+        # aliased target is safe.
+        size = {"b": 1, "h": 2, "w": 4, "d": 8}[m[1]]
+        first = 4 - size if size < 8 else 0
+        if "rb" in ops:
+            address = (f"{_reg(ops['ra'])}[0] + "
+                       f"{_reg(ops['rb'])}[0]")
+        elif ops["imm"] >= 0:
+            address = f"{_reg(ops['ra'])}[0] + {ops['imm']}u"
+        else:
+            address = f"{_reg(ops['ra'])}[0] - {-ops['imm']}u"
+        return [
+            f"{{ std::uint32_t pos = ({address}) & "
+            f"{16 - size}u;",
+            "  std::uint32_t out[4] = {0, 0, 0, 0};",
+            "  for (int byte = 0; byte < 16; ++byte) {",
+            "      std::uint32_t c = 0x10u +",
+            "          static_cast<std::uint32_t>(byte);",
+            "      if (static_cast<std::uint32_t>(byte) >= pos &&",
+            f"          static_cast<std::uint32_t>(byte) < "
+            f"pos + {size}u) {{",
+            f"          c = {first}u +",
+            "              static_cast<std::uint32_t>(byte) - pos;",
+            "      }",
+            "      out[byte / 4] |= c << (24 - 8 * (byte % 4));",
+            "  }",
+            f"  for (int lane = 0; lane < 4; ++lane) "
+            f"{rt}[lane] = out[lane]; }}",
+        ]
     if m in ("rotqbi", "rotqbii", "rotqmbi", "rotqmbii",
              "shlqbi", "shlqbii"):
         # The whole quadword moves by bits, word element 0 the

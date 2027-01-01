@@ -145,7 +145,11 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   address is aligned down to 16 bytes and bounds checked for
   the whole quadword so a failed access changes nothing, where
   hardware would mask with LSLR instead. Generate-controls
-  forms stay named unknowns. Branches
+  forms (`cbd`/`cbx`, `chd`/`chx`, `cwd`/`cwx`, `cdd`/`cdx`)
+  build the `shufb` insertion mask over the base controls
+  0x10..0x1F at the aligned low four address bits: the d-forms
+  add the signed I7 offset to the preferred slot of ra, the
+  x-forms add the preferred slots of ra and rb. Branches
   (`br`/`bra`/`brsl`/`brasl`, conditional `brz`/`brnz` testing
   word element 0 and `brhz`/`brhnz` testing halfword element 1,
   `bi`/`bisl`, `lnop`; indirect conditional forms and `iret`

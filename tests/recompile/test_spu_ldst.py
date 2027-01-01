@@ -131,9 +131,9 @@ class SpuLoadStoreTests(unittest.TestCase):
         ins = decode(stqr(3, 32), BASE)
         self.assertEqual(ins.mnemonic, "stqr")
         self.assertEqual(ins.ops["target"], BASE + 32)
-        # Neighbouring generate-controls forms stay unknown.
+        # A neighbouring form stays unknown: orx.
         with self.assertRaises(UnknownInstruction):
-            decode(rr(0x1D4, 3, 4, 5), BASE)  # cbx
+            decode(rr(0x1F0, 3, 4, 5), BASE)
         with self.assertRaises(UnknownInstruction):
             decode(ri16(0x063, 3, 0), BASE)
 

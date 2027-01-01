@@ -107,6 +107,10 @@ _RR_FORM = {
     0x1D8: "rotqbi",
     0x1D9: "rotqmbi",
     0x1DB: "shlqbi",
+    0x1D4: "cbx",
+    0x1D5: "chx",
+    0x1D6: "cwx",
+    0x1D7: "cdx",
     0x1DC: "rotqby",
     0x1DD: "rotqmby",
     0x1DF: "shlqby",
@@ -205,7 +209,9 @@ _RI18_FORM = {0x21: "ila"}
 
 # RI7 format: 11-bit opcode -> mnemonic. The immediate sits in
 # the rb field: shli/shlhi take an unsigned count, the rotate
-# forms a signed 7-bit count (negative rotates or shifts right).
+# forms a signed 7-bit count (negative rotates or shifts right),
+# and the generate-controls d-forms a signed 7-bit address
+# offset added to the preferred slot of ra.
 _RI7_FORM = {
     0x078: "roti",
     0x079: "rotmi",
@@ -221,6 +227,10 @@ _RI7_FORM = {
     0x1FC: "rotqbyi",
     0x1FD: "rotqmbyi",
     0x1FF: "shlqbyi",
+    0x1F4: "cbd",
+    0x1F5: "chd",
+    0x1F6: "cwd",
+    0x1F7: "cdd",
 }
 
 # RRR format: 4-bit opcode -> mnemonic. rc sits above rb.
