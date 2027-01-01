@@ -118,8 +118,8 @@ class SpuCntTests(unittest.TestCase):
             self.assertEqual(ins.mnemonic, mnemonic)
             self.assertEqual(ins.ops, {"rt": 1, "ra": 2})
         # Adjacent forms stay unknown, named by address and word:
-        # gb (RR) and the unused encoding below clz.
-        for word in (rr(0x1B0, 1, 2), rr(0x2A4, 1, 2)):
+        # avgb (RR) and the unused encoding below clz.
+        for word in (rr(0x0D3, 1, 2), rr(0x2A4, 1, 2)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

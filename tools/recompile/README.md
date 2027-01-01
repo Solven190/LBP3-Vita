@@ -181,7 +181,10 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   generation (`fsmbi` expanding each immediate bit to a byte,
   `fsmb`/`fsmh`/`fsm` expanding the rightmost 16/8/4 bits of
   the preferred slot to bytes, halfwords or words, left to
-  right) feeds `selb`.
+  right) feeds `selb`. Gather bits (`gb`/`gbh`/`gbb`
+  collecting the rightmost bit of each word, halfword or byte
+  into the preferred slot, element 0 most significant, every
+  other bit zero) is its inverse.
   SPU single precision is not IEEE 754 (extended exponent range,
   flush behaviour); lifted float arithmetic is host float for now
   and exact Cell results are not claimed.

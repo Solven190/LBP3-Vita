@@ -463,6 +463,28 @@ def _emit(instr, targets, block=()):
                          " | ".join(parts) + ";")
         lines.append("}")
         return lines
+    if m in ("gb", "gbh", "gbb"):
+        # Rightmost bit of each element gathers into the
+        # preferred slot, element 0 most significant; every
+        # other bit is zero. The inverse of fsm generation.
+        # The source is captured first, so aliasing is safe.
+        width = {"gb": 32, "gbh": 16, "gbb": 8}[m]
+        src = _reg(ops["ra"])
+        lines = ["{ std::uint32_t gathered = 0;"]
+        for lane in range(4):
+            lines.append(f"  std::uint32_t src{lane} = "
+                         f"{src}[{lane}];")
+        for lane in range(4):
+            for k in range(32 // width):
+                shift = 32 - width * (k + 1)
+                lines.append(
+                    f"  gathered = (gathered << 1) | "
+                    f"((src{lane} >> {shift}) & 1u);")
+        lines.append(f"  {rt}[0] = gathered;")
+        for lane in range(1, 4):
+            lines.append(f"  {rt}[{lane}] = 0u;")
+        lines.append("}")
+        return lines
     if m == "clz":
         # Leading zeros per word; a zero word gives 32.
         a = f"{_reg(ops['ra'])}[lane]"

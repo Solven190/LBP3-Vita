@@ -118,9 +118,9 @@ class SpuRotmhTests(unittest.TestCase):
         # ilh immediate is unsigned, like ilhu/iohl.
         self.assertEqual(decode(ilh(1, 0xFFFF), BASE).ops["imm"],
                          0xFFFF)
-        # Neighbours stay unknown: gb (RR) and the would-be
+        # Neighbours stay unknown: avgb (RR) and the would-be
         # byte add (no such instruction).
-        for word in (rr(0x1B0, 1, 2, 3), rr(0x0D0, 1, 2, 3)):
+        for word in (rr(0x0D3, 1, 2, 3), rr(0x0D0, 1, 2, 3)):
             with self.assertRaises(UnknownInstruction):
                 decode(word, BASE)
 

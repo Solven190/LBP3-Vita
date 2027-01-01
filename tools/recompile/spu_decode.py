@@ -85,6 +85,9 @@ _RR_FORM = {
     0x2AE: "xshw",
     0x2B4: "cntb",
     0x2B6: "xsbh",
+    0x1B0: "gb",
+    0x1B1: "gbh",
+    0x1B2: "gbb",
     0x1B4: "fsm",
     0x1B5: "fsmh",
     0x1B6: "fsmb",
@@ -243,7 +246,8 @@ def decode(word, address=0):
         mnemonic = _RR_FORM[op11]
         if mnemonic in ("bi", "bisl", "clz", "cntb",
                         "xsbh", "xshw", "xswd",
-                        "fsm", "fsmh", "fsmb"):
+                        "fsm", "fsmh", "fsmb",
+                        "gb", "gbh", "gbb"):
             # Single-source forms; the rb field is unused.
             return Instr(mnemonic, address, word,
                          {"rt": rt, "ra": ra})

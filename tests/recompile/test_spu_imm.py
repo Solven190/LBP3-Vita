@@ -127,8 +127,8 @@ class SpuImmTests(unittest.TestCase):
         self.assertEqual(decode(iohl(1, 0x8000), BASE).ops["imm"],
                          0x8000)
         # Adjacent forms stay unknown, named by address and word:
-        # gb (RR) and the would-be byte add.
-        for word in (rr(0x1B0, 1, 2, 3), rr(0x0D0, 1, 2, 3)):
+        # avgb (RR) and the would-be byte add.
+        for word in (rr(0x0D3, 1, 2, 3), rr(0x0D0, 1, 2, 3)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

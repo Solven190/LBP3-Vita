@@ -101,10 +101,9 @@ class SpuFsmTests(unittest.TestCase):
         ins = decode(fsmbi(1, 0x8001), BASE)
         self.assertEqual(ins.mnemonic, "fsmbi")
         self.assertEqual(ins.ops, {"rt": 1, "imm": 0x8001})
-        # Adjacent gather forms stay unknown, named by address
-        # and word: gb, gbh, gbb below fsm.
-        for word in (rr(0x1B0, 1, 2), rr(0x1B1, 1, 2),
-                     rr(0x1B2, 1, 2)):
+        # Neighbours stay unknown, named by address and word:
+        # the unused encoding below fsm, and avgb.
+        for word in (rr(0x1B3, 1, 2), rr(0x0D3, 1, 2)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)
