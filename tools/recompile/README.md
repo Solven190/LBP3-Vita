@@ -1,9 +1,9 @@
-# PPU recompilation
+# PPU and SPU recompilation
 
-Static recompilation of Cell PPU code to C++20, written from scratch
-from the public PowerPC instruction formats. The reference decision
-for ps3recomp (MIT, study only, no code copied) is in
-[docs/LAYOUT.md](../../docs/LAYOUT.md).
+Static recompilation of Cell PPU and SPU code to C++20, written
+from scratch from the public PowerPC and SPU instruction formats.
+The reference decision for ps3recomp (MIT, study only, no code
+copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
 
 - `ppu_decode.py` — table-driven decoder for a documented core set:
   arithmetic, logic, compares, loads and stores, branches, LR/CTR
@@ -93,7 +93,25 @@ for ps3recomp (MIT, study only, no code copied) is in
   runs the dispatcher against it. The command line form writes
   the generated source only on success.
 
-Not yet: the rest of VMX, SPRs beyond LR/CTR, XER and overflow
-forms, FPSCR and VSCR exception bits and rounding-mode control,
-and load/store update and string forms. Each arrives with its own
-tests, driven by what real code actually uses.
+- `spu_decode.py` / `spu_lift.py` — an SPU core: immediate loads
+  (`il`, `ila`), word add/subtract immediate and register forms
+  (`ai`, `sfi`, `a`, `sf`), `ori`/`or`, single-precision
+  `fa`/`fs`/`fm`, quadword local-store `lqd`/`stqd` (effective
+  address aligned down to 16 bytes, bounds checked for the whole
+  quadword so a failed access changes nothing), and branches
+  (`br`/`bra`/`brsl`/`brasl`, `bi`/`bisl`, `lnop`). Registers are
+  128-bit lane bits in `engine/spu/spu_state.hpp`, beside a bounded
+  local store whose size the caller chooses (256 KB on hardware).
+  An indirect branch to an address inside the lifted block resumes
+  there, so call and return work within one chunk; anything else
+  sets `pc` and returns. Multiply, shuffle, channel, DMA and
+  double-precision forms are not decoded yet and trap by name.
+  SPU single precision is not IEEE 754 (extended exponent range,
+  flush behaviour); lifted float arithmetic is host float for now
+  and exact Cell results are not claimed.
+
+Not yet: the rest of VMX and SPU, SPRs beyond LR/CTR, XER and
+overflow forms, FPSCR and VSCR exception bits and rounding-mode
+control, load/store update and string forms, and SPU DMA/channels.
+Each arrives with its own tests, driven by what real code
+actually uses.

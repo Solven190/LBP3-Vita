@@ -1,0 +1,125 @@
+"""Cell SPU instruction decoder, big-endian words.
+
+Written from scratch from the public SPU instruction formats.
+Table-driven by format, like the PPU decoder, so the supported
+set grows by adding rows. An unknown encoding raises
+UnknownInstruction naming its address and word; nothing is
+guessed. The reference decision for ps3recomp (MIT, study only,
+no code copied) is in docs/LAYOUT.md.
+"""
+from dataclasses import dataclass, field
+
+
+class UnknownInstruction(Exception):
+    def __init__(self, address, word):
+        self.address = address
+        self.word = word
+        super().__init__(
+            f"unknown SPU instruction 0x{word:08x} at 0x{address:08x}")
+
+
+@dataclass
+class Instr:
+    mnemonic: str
+    address: int
+    word: int
+    ops: dict = field(default_factory=dict)
+
+    def text(self):
+        parts = [self.mnemonic]
+        for key in ("rt", "ra", "rb", "imm", "disp", "target"):
+            if key in self.ops:
+                parts.append(f"{key}={self.ops[key]}")
+        return " ".join(parts)
+
+
+def _sign(value, bits):
+    return value - (1 << bits) if value >> (bits - 1) else value
+
+
+# RR format: 11-bit opcode -> mnemonic. Multiply, shuffle, channel
+# and double-precision forms are not decoded yet.
+_RR_FORM = {
+    0x040: "sf",
+    0x041: "or",
+    0x0C0: "a",
+    0x1A8: "bi",
+    0x1A9: "bisl",
+    0x2C4: "fa",
+    0x2C5: "fs",
+    0x2C6: "fm",
+}
+
+# RI10 format: 8-bit opcode -> mnemonic. The immediate is signed
+# 10-bit; for lqd/stqd it is the s14 displacement divided by 16.
+_RI10_FORM = {
+    0x04: "ori",
+    0x0C: "sfi",
+    0x1C: "ai",
+    0x24: "stqd",
+    0x34: "lqd",
+}
+
+# RI16 format: 9-bit opcode -> mnemonic. Branch immediates are
+# signed word offsets from the branch address.
+_RI16_FORM = {
+    0x060: "bra",
+    0x062: "brasl",
+    0x064: "br",
+    0x066: "brsl",
+    0x081: "il",
+}
+
+# RI18 format: 7-bit opcode -> mnemonic.
+_RI18_FORM = {0x21: "ila"}
+
+
+def decode(word, address=0):
+    rt = word & 0x7F
+    ra = (word >> 7) & 0x7F
+    rb = (word >> 14) & 0x7F
+
+    op7 = word >> 25
+    if op7 in _RI18_FORM:
+        return Instr(_RI18_FORM[op7], address, word,
+                     {"rt": rt, "imm": (word >> 7) & 0x3FFFF})
+
+    op9 = word >> 23
+    if op9 in _RI16_FORM:
+        mnemonic = _RI16_FORM[op9]
+        imm = _sign((word >> 7) & 0xFFFF, 16)
+        if mnemonic == "il":
+            return Instr(mnemonic, address, word,
+                         {"rt": rt, "imm": imm})
+        base = address if mnemonic in ("br", "brsl") else 0
+        return Instr(mnemonic, address, word,
+                     {"rt": rt, "target": (base + 4 * imm) & 0xFFFFFFFF})
+
+    op8 = word >> 24
+    if op8 in _RI10_FORM:
+        mnemonic = _RI10_FORM[op8]
+        imm = _sign((word >> 14) & 0x3FF, 10)
+        if mnemonic in ("lqd", "stqd"):
+            return Instr(mnemonic, address, word,
+                         {"rt": rt, "ra": ra, "disp": 16 * imm})
+        return Instr(mnemonic, address, word,
+                     {"rt": rt, "ra": ra, "imm": imm})
+
+    op11 = word >> 21
+    if op11 == 0x001:
+        return Instr("lnop", address, word, {})
+    if op11 in _RR_FORM:
+        mnemonic = _RR_FORM[op11]
+        if mnemonic in ("bi", "bisl"):
+            return Instr(mnemonic, address, word,
+                         {"rt": rt, "ra": ra})
+        return Instr(mnemonic, address, word,
+                     {"rt": rt, "ra": ra, "rb": rb})
+
+    raise UnknownInstruction(address, word)
+
+
+def decode_block(words, base_address):
+    """Decode a run of words; the first unknown stops with its address."""
+    return [decode(word, base_address + 4 * i)
+            for i, word in enumerate(words)]
