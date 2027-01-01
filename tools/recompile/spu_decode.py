@@ -51,6 +51,9 @@ _RR_FORM = {
     0x059: "rotm",
     0x05A: "rotma",
     0x05B: "shl",
+    0x05C: "roth",
+    0x05E: "rotmah",
+    0x05F: "shlh",
     0x0C0: "a",
     0x0C1: "and",
     0x0C8: "ah",
@@ -91,6 +94,8 @@ _RR_FORM = {
 _RI10_FORM = {
     0x04: "ori",
     0x05: "orhi",
+    0x15: "andhi",
+    0x45: "xorhi",
     0x06: "orbi",
     0x0C: "sfi",
     0x0D: "sfhi",
@@ -136,13 +141,16 @@ _RI16_FORM = {
 _RI18_FORM = {0x21: "ila"}
 
 # RI7 format: 11-bit opcode -> mnemonic. The immediate sits in
-# the rb field: shli takes an unsigned 6-bit count, the rotate
+# the rb field: shli/shlhi take an unsigned count, the rotate
 # forms a signed 7-bit count (negative rotates or shifts right).
 _RI7_FORM = {
     0x078: "roti",
     0x079: "rotmi",
     0x07A: "rotmai",
     0x07B: "shli",
+    0x07C: "rothi",
+    0x07E: "rotmahi",
+    0x07F: "shlhi",
 }
 
 # RRR format: 4-bit opcode -> mnemonic. rc sits above rb.
@@ -199,7 +207,8 @@ def decode(word, address=0):
     op11 = word >> 21
     if op11 in _RI7_FORM:
         mnemonic = _RI7_FORM[op11]
-        imm = rb & 0x3F if mnemonic == "shli" else _sign(rb, 7)
+        imm = rb & 0x3F if mnemonic in ("shli", "shlhi") \
+            else _sign(rb, 7)
         return Instr(mnemonic, address, word,
                      {"rt": rt, "ra": ra, "imm": imm})
     if op11 == 0x001:

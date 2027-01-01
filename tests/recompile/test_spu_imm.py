@@ -29,6 +29,10 @@ def ri10(op, rt, ra, imm):
     return (op << 24) | ((imm & 0x3FF) << 14) | (ra << 7) | rt
 
 
+def rr(op, rt, ra, rb):
+    return (op << 21) | (rb << 14) | (ra << 7) | rt
+
+
 def ri16(op, rt, imm):
     return (op << 23) | ((imm & 0xFFFF) << 7) | rt
 
@@ -123,9 +127,8 @@ class SpuImmTests(unittest.TestCase):
         self.assertEqual(decode(iohl(1, 0x8000), BASE).ops["imm"],
                          0x8000)
         # Adjacent forms stay unknown, named by address and word:
-        # andhi/xorhi (RI10) and ilh (RI16).
-        for word in (ri10(0x15, 1, 2, 0), ri10(0x45, 1, 2, 0),
-                     ri16(0x083, 1, 0)):
+        # rotmh (RR) and ilh (RI16).
+        for word in (rr(0x05D, 1, 2, 3), ri16(0x083, 1, 0)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

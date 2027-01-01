@@ -48,13 +48,48 @@ def _emit(instr, targets, block=()):
         oper = {"andbi": "&", "orbi": "|", "xorbi": "^"}[m]
         src = f"{_reg(ops['ra'])}[lane]"
         return _lanes(f"{rt}[lane] = {src} {oper} 0x{rep:08x}u;")
-    if m == "orhi":
-        # Immediate sign-extended to 16 bits, ORed into each
+    if m in ("orhi", "andhi", "xorhi"):
+        # Immediate sign-extended to 16 bits, applied to each
         # halfword of the source.
         half = ops["imm"] & 0xFFFF
         rep = (half << 16) | half
+        oper = {"orhi": "|", "andhi": "&", "xorhi": "^"}[m]
         src = f"{_reg(ops['ra'])}[lane]"
-        return _lanes(f"{rt}[lane] = {src} | 0x{rep:08x}u;")
+        return _lanes(f"{rt}[lane] = {src} {oper} 0x{rep:08x}u;")
+    if m in ("shlh", "roth", "rotmah",
+             "shlhi", "rothi", "rotmahi"):
+        # Independent count per halfword. shlh/shlhi use the
+        # low five count bits, 16 or more giving zero;
+        # roth/rothi rotate by the low four bits; rotmah and
+        # rotmahi shift arithmetically right by the two's
+        # complement of the low five count bits, 16 or more
+        # giving the sign fill.
+        a = f"{_reg(ops['ra'])}[lane]"
+        def half(shift, count):
+            value = f"(({a} >> {shift}) & 0xFFFFu)"
+            if m in ("shlh", "shlhi"):
+                return (f"((({count} & 31u) < 16u) ? "
+                        f"(({value} << ({count} & 31u)) & 0xFFFFu) "
+                        f": 0u)")
+            if m in ("roth", "rothi"):
+                return (f"std::rotr(static_cast<std::uint16_t>"
+                        f"({value}), static_cast<int>("
+                        f"(-static_cast<int>({count})) & 15))")
+            amount = f"((0u - ({count})) & 31u)"
+            return (f"(({amount} < 16u) ? std::bit_cast<"
+                    f"std::uint32_t>(std::bit_cast<std::int32_t>"
+                    f"({value} << 16) >> static_cast<int>"
+                    f"(16u + {amount})) & 0xFFFFu : "
+                    f"(({value} >> 15) ? 0xFFFFu : 0u))")
+        if "rb" in ops:
+            b = f"{_reg(ops['rb'])}[lane]"
+            hi = half(16, f"({b} >> 16)")
+            lo = half(0, f"({b} & 0xFFFFu)")
+        else:
+            count = f"{ops['imm'] & 0xFFFFFFFF}u"
+            hi = half(16, count)
+            lo = half(0, count)
+        return _lanes(f"{rt}[lane] = (({hi}) << 16) | ({lo});")
     if m in ("andi", "xori"):
         imm = ops["imm"] & 0xFFFFFFFF
         src = f"{_reg(ops['ra'])}[lane]"

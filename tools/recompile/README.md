@@ -150,10 +150,17 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `clgth`, `clgthi`) treat word and halfword elements as
   unsigned, immediates sign-extended first. Byte logic
   immediates (`andbi`/`orbi`/`xorbi`, low eight bits in every
-  byte) and `orhi` (immediate sign-extended to 16 bits into
-  each halfword) complete the immediate logic group; the
-  remaining halfword logic forms (`andhi`/`xorhi`), `ilh` and
-  double-precision forms are not decoded yet and trap by name.
+  byte) and halfword logic immediates (`orhi`/`andhi`/`xorhi`,
+  immediate sign-extended to 16 bits into each halfword)
+  complete the immediate logic group. Halfword shift/rotate
+  forms (`shlh`/`shlhi`, `roth`/`rothi`, `rotmah`/`rotmahi`)
+  take an independent count per halfword: shift counts are the
+  low five bits and 16 or more gives zero, rotate counts the
+  low four bits, and the masked arithmetic form shifts right
+  by the two's complement of the low five count bits with sign
+  fill at 16 or more. `ilh`, the masked logical halfword forms
+  (`rotmh`/`rotmhi`) and double-precision forms are not decoded
+  yet and trap by name.
   Count and sign-extend forms (`clz` per word, zero giving 32;
   `cntb` ones per byte; `xsbh` low byte of each halfword to
   16 bits, `xshw` low halfword of each word to 32 bits, `xswd`
