@@ -3,7 +3,12 @@
 Seeds are known entry points and direct call targets. A function's
 extent is the set of instructions reachable from its seed by
 fallthrough and direct branches; indirect branches are recorded, not
-followed, because their target is a runtime value. Nothing is guessed:
+followed, because their target is a runtime value. A non-link branch
+to another seed is a tail call and does not merge that function into
+the caller. When two different functions branch to the same non-seed
+target, that convergence point is a shared tail and becomes a seed of
+its own. Discovery repeats until the seed set stops growing, so
+boundaries never depend on processing order. Nothing else is guessed:
 an out-of-range or misaligned target, an unknown instruction, code
 falling off the image end, and overlapping functions are all named
 errors.
@@ -30,6 +35,7 @@ class Function:
     resume_sites: frozenset
     indirect_sites: frozenset
     reachable: frozenset
+    tail_calls: frozenset = frozenset()
 
 
 @dataclass(frozen=True)
@@ -56,29 +62,19 @@ def _always_taken(bo):
     return bool(bo & 16) and bool(bo & 4)
 
 
-def discover_functions(words, base, entry_points):
-    if base % 4:
-        raise DiscoveryError(base, "image base is not 4-aligned")
-    end = base + 4 * len(words)
-    if not words:
-        raise DiscoveryError(base, "empty image")
+def _discover_once(words, base, end, seeds):
+    """One pass over the current seeds.
 
-    seeds = {}
-    for entry in entry_points:
-        _validate_target(entry, entry, base, end, "entry point")
-        seeds.setdefault(entry, []).append("entry point")
-    if not seeds:
-        raise DiscoveryError(base, "no entry points given")
-
+    Returns (functions, call_targets, branch_sources): direct call
+    targets found, and for each non-link branch target the set of
+    function seeds that branch to it.
+    """
     functions = []
-    done = set()
-    queue = list(seeds)
-    while queue:
-        seed = queue.pop(0)
-        if seed in done:
-            continue
-        done.add(seed)
-        reachable, labels, resumes, indirect = set(), set(), set(), set()
+    call_targets = {}
+    branch_sources = {}
+    for seed in seeds:
+        reachable, labels, resumes, indirect, tails = \
+            set(), set(), set(), set(), set()
         stack = [seed]
         while stack:
             address = stack.pop()
@@ -105,21 +101,29 @@ def discover_functions(words, base, entry_points):
             if m in ("b", "bl", "bc"):
                 target = instr.ops["li"]
                 _validate_target(address, target, base, end, "direct branch")
-                labels.add(target)
                 if instr.ops.get("lk"):
                     # A direct call: the target is a function seed and
-                    # execution resumes at the next instruction.
+                    # execution resumes at the next instruction. A call
+                    # to the function's own seed is self-recursion.
+                    labels.add(target)
                     resumes.add(fallthrough)
-                    if target not in seeds:
-                        seeds[target] = []
-                        queue.append(target)
-                    seeds[target].append(f"call from 0x{address:08x}")
+                    call_targets.setdefault(target, []).append(
+                        f"call from 0x{address:08x}")
                     push_fallthrough()
-                elif m == "bc":
-                    stack.append(target)
-                    push_fallthrough()
+                elif target in seeds and target != seed:
+                    # Tail call to a known function: record it, do not
+                    # merge the target into this function's extent.
+                    tails.add(target)
+                    branch_sources.setdefault(target, set()).add(seed)
+                    if m == "bc":
+                        push_fallthrough()
                 else:
+                    labels.add(target)
+                    if target != seed:
+                        branch_sources.setdefault(target, set()).add(seed)
                     stack.append(target)
+                    if m == "bc":
+                        push_fallthrough()
             elif m in ("blr", "bclr", "bcctr"):
                 indirect.add(address)
                 if instr.ops.get("lk"):
@@ -130,23 +134,67 @@ def discover_functions(words, base, entry_points):
             else:
                 push_fallthrough()
 
-        start = min(reachable)
-        func_end = max(reachable) + 4
-        for other in functions:
-            if start < other.end and other.start < func_end:
-                raise DiscoveryError(
-                    seed,
-                    f"function [0x{start:08x}, 0x{func_end:08x}) overlaps "
-                    f"[0x{other.start:08x}, 0x{other.end:08x}); "
-                    "shared code ownership is not guessed")
         functions.append(Function(
-            start=start, end=func_end, seed=seed,
-            evidence=tuple(seeds[seed]), labels=frozenset(labels),
+            start=min(reachable), end=max(reachable) + 4, seed=seed,
+            evidence=(), labels=frozenset(labels),
             resume_sites=frozenset(resumes),
             indirect_sites=frozenset(indirect),
-            reachable=frozenset(reachable)))
+            reachable=frozenset(reachable),
+            tail_calls=frozenset(tails)))
+    return functions, call_targets, branch_sources
 
+
+def discover_functions(words, base, entry_points):
+    if base % 4:
+        raise DiscoveryError(base, "image base is not 4-aligned")
+    end = base + 4 * len(words)
+    if not words:
+        raise DiscoveryError(base, "empty image")
+
+    seeds = {}
+    for entry in entry_points:
+        _validate_target(entry, entry, base, end, "entry point")
+        seeds.setdefault(entry, []).append("entry point")
+    if not seeds:
+        raise DiscoveryError(base, "no entry points given")
+
+    while True:
+        functions, call_targets, branch_sources = _discover_once(
+            words, base, end, seeds)
+        grew = False
+        for target, evidence in call_targets.items():
+            if target not in seeds:
+                seeds[target] = []
+                grew = True
+            for item in evidence:
+                if item not in seeds[target]:
+                    seeds[target].append(item)
+        for target, sources in branch_sources.items():
+            if target not in seeds and len(sources) >= 2:
+                # Two functions converging on one target: the shared
+                # tail starts exactly there, by evidence.
+                seeds[target] = [
+                    "shared tail from " + ", ".join(
+                        f"0x{s:08x}" for s in sorted(sources))]
+                grew = True
+        if not grew:
+            break
+
+    functions = [
+        Function(start=f.start, end=f.end, seed=f.seed,
+                 evidence=tuple(seeds[f.seed]), labels=f.labels,
+                 resume_sites=f.resume_sites,
+                 indirect_sites=f.indirect_sites, reachable=f.reachable,
+                 tail_calls=f.tail_calls)
+        for f in functions]
     functions.sort(key=lambda f: f.start)
+    for first, second in zip(functions, functions[1:]):
+        if second.start < first.end:
+            raise DiscoveryError(
+                second.seed,
+                f"function [0x{second.start:08x}, 0x{second.end:08x}) "
+                f"overlaps [0x{first.start:08x}, 0x{first.end:08x}); "
+                "shared code ownership is not guessed")
     chunks = set()
     for func in functions:
         chunks.add(func.seed)

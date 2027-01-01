@@ -59,6 +59,8 @@ def mtlr(rt):
 def reference(words, entry):
     """Execute until pc leaves the image; returns (gpr, pc, lr, ctr)."""
     gpr = [0] * 32
+    cr = [0] * 8
+    memory = bytearray(64)
     lr = ctr = 0
     pc = entry
     steps = 0
@@ -78,22 +80,38 @@ def reference(words, entry):
                             + (o["si"] << 16)) & MASK
         elif m == "add":
             gpr[o["rt"]] = (gpr[o["ra"]] + gpr[o["rb"]]) & MASK
+        elif m == "cmpi":
+            value = gpr[o["ra"]] if o.get("l") else gpr[o["ra"]] & 0xFFFFFFFF
+            signed = value - (1 << 64) if value >> 63 else value
+            cr[o["bf"]] = ((signed > o["si"]) - (signed < o["si"]))
+        elif m in ("std", "ld"):
+            ea = (gpr[o["ra"]] if o["ra"] else 0) + o["ds"]
+            if m == "std":
+                memory[ea:ea + 8] = gpr[o["rt"]].to_bytes(8, "big")
+            else:
+                gpr[o["rt"]] = int.from_bytes(memory[ea:ea + 8], "big")
         elif m == "mtctr":
             ctr = gpr[o["rt"]]
         elif m == "mflr":
             gpr[o["rt"]] = lr
         elif m == "mtlr":
             lr = gpr[o["rt"]]
-        elif m in ("b", "bl", "bc"):
-            if o.get("lk"):
-                lr = pc + 4
-            nxt = o["li"]
-        elif m == "blr":
-            nxt = lr
-        elif m == "bcctr":
-            if o.get("lk"):
-                lr = pc + 4
-            nxt = ctr
+        elif m in ("b", "bl", "bc", "blr", "bclr", "bcctr"):
+            taken = True
+            if m in ("bc", "bclr", "bcctr"):
+                bo, bi = o["bo"], o["bi"]
+                if not bo & 4:
+                    ctr = (ctr - 1) & MASK
+                ctr_ok = bool(bo & 4) or ((ctr != 0) != bool(bo & 2))
+                bit = (cr[bi // 4] < 0, cr[bi // 4] > 0,
+                       cr[bi // 4] == 0, False)[bi % 4]
+                cond_ok = bool(bo & 16) or (bit if bo & 8 else not bit)
+                taken = ctr_ok and cond_ok
+            if taken:
+                nxt = o["li"] if m in ("b", "bl", "bc") else \
+                    ctr if m == "bcctr" else lr
+                if o.get("lk"):
+                    lr = pc + 4
         else:
             raise AssertionError(f"reference lacks {m}")
         pc = nxt

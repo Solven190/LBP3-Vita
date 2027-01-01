@@ -174,7 +174,8 @@ def _emit(instr, targets):
     raise ValueError(f"no lift for {instr.mnemonic}")
 
 
-def lift_block(words, base_address, function_name, standalone=True):
+def lift_block(words, base_address, function_name, standalone=True,
+               external=frozenset()):
     """Generate one C++ function for a run of instruction words.
 
     With standalone=False only the function is emitted, for inclusion
@@ -187,7 +188,8 @@ def lift_block(words, base_address, function_name, standalone=True):
             instr = decode(word, base_address + 4 * i)
         except UnknownInstruction:
             continue
-        if instr.mnemonic in ("b", "bl", "bc") and instr.ops["li"] in block:
+        if instr.mnemonic in ("b", "bl", "bc") and \
+                instr.ops["li"] in block and instr.ops["li"] not in external:
             targets.add(instr.ops["li"])
     out = []
     if standalone:

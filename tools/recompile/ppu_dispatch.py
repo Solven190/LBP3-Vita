@@ -27,12 +27,14 @@ def lift_program(words, base, entry_points, dispatch_name="dispatch"):
                    f"({'; '.join(func.evidence)})")
     out.append("")
     for chunk in program.chunks:
-        func = next(f for f in program.functions
-                    if f.start <= chunk < f.end)
+        func = next((f for f in program.functions if f.seed == chunk),
+                    None) or next(f for f in program.functions
+                                  if chunk in f.reachable)
         start = (chunk - base) // 4
         stop = (func.end - base) // 4
         out.append(lift_block(words[start:stop], chunk,
-                              f"chunk_{chunk:x}", standalone=False))
+                              f"chunk_{chunk:x}", standalone=False,
+                              external=func.tail_calls))
     out += [
         f"void {dispatch_name}(PpuState& s, GuestMemory& memory,",
         "                     std::uint64_t max_steps = 1000000) {",

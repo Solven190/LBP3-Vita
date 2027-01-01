@@ -16,10 +16,19 @@ for ps3recomp (MIT, study only, no code copied) is in
   instruction or an out-of-arena address becomes a named trap.
 - `ppu_functions.py` — discovers function boundaries from evidence
   only: known entry points and direct call targets seed functions,
-  and each extent is the instructions reachable from its seed.
-  Out-of-range or misaligned targets, unknown instructions, code
-  falling off the image end and overlapping functions are named
-  errors; indirect targets are recorded, never guessed.
+  and each extent is the instructions reachable from its seed. A
+  non-link branch to another seed is a tail call, recorded in
+  `tail_calls` without merging the target into the caller; two
+  functions branching to one target make that convergence point a
+  shared-tail seed. Discovery repeats until the seed set is stable,
+  so boundaries never depend on processing order. Self-recursion,
+  direct and conditional tail calls and shared tails are tested
+  synthetically against a reference interpreter. Out-of-range or
+  misaligned targets, unknown instructions, code falling off the
+  image end and overlapping functions are named errors; indirect
+  targets are recorded, never guessed. A single branch to unknown
+  code still merges it into the caller, because no evidence
+  separates an internal label from a tail call there.
 - `ppu_dispatch.py` — generates the lifted chunks and a `pc`
   dispatcher. Every evidence address inside a function (seed,
   direct labels, call resume sites) dispatches, so returns and
