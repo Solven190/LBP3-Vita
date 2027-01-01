@@ -125,6 +125,19 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `lift_image` lifts its executable segment from the entry
   point through `spu_lift.py`. Raw SPURS job modules are not
   ELFs and are not recognised here.
+- `spu_dispatch.py` — discovers SPU chunks across every
+  executable segment of an image from evidence only: the entry
+  point and direct call targets seed functions, direct branch
+  targets are labels, and call resume sites dispatch, so a call
+  into another segment and its indirect return both route
+  through the generated `pc` dispatcher. The dispatcher runs
+  until the caller's exit address, a trap, or the step limit;
+  an address with no chunk traps by name (`unknown_pc`). A
+  direct target outside every executable segment, an unknown
+  reachable instruction, code falling off a segment end and
+  overlapping segments are named errors; unreachable words are
+  data and are never decoded. `lift_image_dispatch` lifts an
+  extracted image whole, where `lift_image` lifts one segment.
 
 Not yet: the rest of VMX and SPU, SPRs beyond LR/CTR, XER and
 overflow forms, FPSCR and VSCR exception bits and rounding-mode
