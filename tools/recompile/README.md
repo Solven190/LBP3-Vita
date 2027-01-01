@@ -20,7 +20,15 @@ for ps3recomp (MIT, study only, no code copied) is in
   non-link branch to another seed is a tail call, recorded in
   `tail_calls` without merging the target into the caller; two
   functions branching to one target make that convergence point a
-  shared-tail seed. Discovery repeats until the seed set is stable,
+  shared-tail seed. A jump table is recognised only from its full
+  documented pattern: `cmpli` bounds check, greater-than branch to
+  the default, `addis`/`addi` constant table base, `mulli` scaling
+  the index by 4, `add`, `lwzx` table load, `mtctr`, `bcctr`, with
+  every register in the chain distinct. Its entries are recorded in
+  `jump_tables` and become labels; a table or entry outside the
+  image or misaligned is a named error. A partial shape is not a
+  table: the indirect branch stays ordinary and an undiscovered
+  target traps by name. Discovery repeats until the seed set is stable,
   so boundaries never depend on processing order. Self-recursion,
   direct and conditional tail calls and shared tails are tested
   synthetically against a reference interpreter. Out-of-range or

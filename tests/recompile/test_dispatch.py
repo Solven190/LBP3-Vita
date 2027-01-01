@@ -56,11 +56,21 @@ def mtlr(rt):
     return (31 << 26) | (rt << 21) | (8 << 16) | (467 << 1)
 
 
-def reference(words, entry):
-    """Execute until pc leaves the image; returns (gpr, pc, lr, ctr)."""
+def reference(words, entry, memory_image=False):
+    """Execute until pc leaves the image; returns (gpr, pc, lr, ctr).
+
+    With memory_image the image words also sit in guest memory at
+    BASE, big-endian, as a mapped image would for table loads.
+    """
     gpr = [0] * 32
     cr = [0] * 8
-    memory = bytearray(64)
+    if memory_image:
+        memory = bytearray(BASE + 4 * len(words))
+        for i, word in enumerate(words):
+            memory[BASE + 4 * i:BASE + 4 * i + 4] = \
+                word.to_bytes(4, "big")
+    else:
+        memory = bytearray(64)
     lr = ctr = 0
     pc = entry
     steps = 0
@@ -84,6 +94,17 @@ def reference(words, entry):
             value = gpr[o["ra"]] if o.get("l") else gpr[o["ra"]] & 0xFFFFFFFF
             signed = value - (1 << 64) if value >> 63 else value
             cr[o["bf"]] = ((signed > o["si"]) - (signed < o["si"]))
+        elif m == "cmpli":
+            value = gpr[o["ra"]] if o.get("l") else \
+                gpr[o["ra"]] & 0xFFFFFFFF
+            cr[o["bf"]] = ((value > o["ui"]) - (value < o["ui"]))
+        elif m == "mulli":
+            signed = gpr[o["ra"]] - (1 << 64) if gpr[o["ra"]] >> 63 \
+                else gpr[o["ra"]]
+            gpr[o["rt"]] = (signed * o["si"]) & MASK
+        elif m == "lwzx":
+            ea = (gpr[o["ra"]] if o["ra"] else 0) + gpr[o["rb"]]
+            gpr[o["rt"]] = int.from_bytes(memory[ea:ea + 4], "big")
         elif m in ("std", "ld"):
             ea = (gpr[o["ra"]] if o["ra"] else 0) + o["ds"]
             if m == "std":
@@ -118,15 +139,26 @@ def reference(words, entry):
     return gpr, pc, lr, ctr
 
 
-def run_generated(words, entry, known_entries=()):
+def run_generated(words, entry, known_entries=(), memory_image=False):
     source = lift_program(words, BASE, [entry, *known_entries])
+    capacity = BASE + 4 * len(words) if memory_image else 64
+    preload = ""
+    if memory_image:
+        values = ", ".join(f"0x{word:08x}u" for word in words)
+        preload = f"""
+    const std::uint32_t image[] = {{{values}}};
+    for (std::size_t i = 0; i < sizeof(image) / sizeof(image[0]); ++i) {{
+        std::uint8_t* p = memory.data({BASE} + 4 * i);
+        p[0] = image[i] >> 24; p[1] = image[i] >> 16;
+        p[2] = image[i] >> 8; p[3] = image[i];
+    }}"""
     main = f"""
 #include <cstdio>
 #include "guest/ppu_state.hpp"
 namespace lbp3::guest {{ void dispatch(PpuState&, GuestMemory&,
                                        std::uint64_t); }}
 int main() {{
-    lbp3::GuestMemory memory(64);
+    lbp3::GuestMemory memory({capacity});{preload}
     lbp3::PpuState s;
     s.pc = 0x{entry:x};
     s.lr = 0;

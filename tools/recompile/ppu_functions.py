@@ -7,8 +7,12 @@ followed, because their target is a runtime value. A non-link branch
 to another seed is a tail call and does not merge that function into
 the caller. When two different functions branch to the same non-seed
 target, that convergence point is a shared tail and becomes a seed of
-its own. Discovery repeats until the seed set stops growing, so
-boundaries never depend on processing order. Nothing else is guessed:
+its own. A jump table is recognised only from its full documented
+pattern (bounds check, constant table base, scaled index, table
+load, indirect branch through CTR); its entries then become labels
+with the table as evidence. Discovery repeats until the seed set
+stops growing, so boundaries never depend on processing order.
+Nothing else is guessed:
 an out-of-range or misaligned target, an unknown instruction, code
 falling off the image end, and overlapping functions are all named
 errors.
@@ -26,6 +30,15 @@ class DiscoveryError(Exception):
 
 
 @dataclass(frozen=True)
+class JumpTable:
+    site: int
+    table: int
+    count: int
+    targets: tuple
+    default: int
+
+
+@dataclass(frozen=True)
 class Function:
     start: int
     end: int
@@ -36,6 +49,7 @@ class Function:
     indirect_sites: frozenset
     reachable: frozenset
     tail_calls: frozenset = frozenset()
+    jump_tables: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -62,6 +76,77 @@ def _always_taken(bo):
     return bool(bo & 16) and bool(bo & 4)
 
 
+def _jump_table_at(words, base, end, site):
+    """Match the documented jump-table pattern at a cmpli, or None.
+
+    The nine contiguous instructions are: cmpli index, count-1;
+    bc greater-than to the default; addis/addi building a constant
+    table base; mulli scaling the index by 4; add forming the entry
+    address; lwzx loading the target; mtctr; bcctr. Every register
+    in the chain is distinct. A partial shape is not a table and
+    returns None; a full shape with a bad table or entry is a named
+    error, because the evidence says a table exists there.
+    """
+    start = (site - base) // 4
+    if start + 9 > len(words):
+        return None
+    try:
+        seq = [decode(words[start + i], site + 4 * i) for i in range(9)]
+    except UnknownInstruction:
+        return None
+    names = [ins.mnemonic for ins in seq]
+    if names != ["cmpli", "bc", "addis", "addi", "mulli", "add",
+                 "lwzx", "mtctr", "bcctr"]:
+        return None
+    cmp_ins, bc_ins, lis, addi, mulli, add, lwzx, mtctr, bcctr = seq
+    index = cmp_ins.ops["ra"]
+    count = cmp_ins.ops["ui"] + 1
+    if cmp_ins.ops.get("l"):
+        return None
+    if bc_ins.ops["bo"] != 12 or bc_ins.ops["lk"] or \
+            bc_ins.ops["bi"] != cmp_ins.ops["bf"] * 4 + 1:
+        return None
+    table_reg = lis.ops["rt"]
+    if lis.ops["ra"] or addi.ops["rt"] != table_reg or \
+            addi.ops["ra"] != table_reg:
+        return None
+    offset_reg = mulli.ops["rt"]
+    if mulli.ops["ra"] != index or mulli.ops["si"] != 4:
+        return None
+    addr_reg = add.ops["rt"]
+    if {add.ops["ra"], add.ops["rb"]} != {table_reg, offset_reg}:
+        return None
+    target_reg = lwzx.ops["rt"]
+    if lwzx.ops["ra"] or lwzx.ops["rb"] != addr_reg:
+        return None
+    if mtctr.ops["rt"] != target_reg:
+        return None
+    if bcctr.ops["bo"] != 20 or bcctr.ops["bi"] or bcctr.ops["lk"]:
+        return None
+    if len({index, table_reg, offset_reg, addr_reg, target_reg}) != 5:
+        return None
+
+    table = ((lis.ops["si"] << 16) + addi.ops["si"]) & ((1 << 64) - 1)
+    if table % 4:
+        raise DiscoveryError(
+            site, f"jump table at 0x{table:08x} is not 4-aligned")
+    if not base <= table or table + 4 * count > end:
+        raise DiscoveryError(
+            site,
+            f"jump table [0x{table:08x}, 0x{table + 4 * count:08x}) "
+            f"is outside the image [0x{base:08x}, 0x{end:08x})")
+    targets = []
+    for i in range(count):
+        entry = table + 4 * i
+        target = words[(entry - base) // 4]
+        _validate_target(entry, target, base, end,
+                         f"jump table entry {i}")
+        targets.append(target)
+    return JumpTable(site=site, table=table, count=count,
+                     targets=tuple(targets),
+                     default=bc_ins.ops["li"])
+
+
 def _discover_once(words, base, end, seeds):
     """One pass over the current seeds.
 
@@ -75,6 +160,7 @@ def _discover_once(words, base, end, seeds):
     for seed in seeds:
         reachable, labels, resumes, indirect, tails = \
             set(), set(), set(), set(), set()
+        jump_tables = {}
         stack = [seed]
         while stack:
             address = stack.pop()
@@ -90,6 +176,12 @@ def _discover_once(words, base, end, seeds):
                     f"unknown instruction 0x{word:08x} blocks discovery")
             reachable.add(address)
             m = instr.mnemonic
+            if m == "cmpli":
+                table = _jump_table_at(words, base, end, address)
+                if table is not None:
+                    jump_tables[address] = table
+                    labels.update(table.targets)
+                    stack.extend(table.targets)
             fallthrough = address + 4
 
             def push_fallthrough():
@@ -140,7 +232,9 @@ def _discover_once(words, base, end, seeds):
             resume_sites=frozenset(resumes),
             indirect_sites=frozenset(indirect),
             reachable=frozenset(reachable),
-            tail_calls=frozenset(tails)))
+            tail_calls=frozenset(tails),
+            jump_tables=tuple(jump_tables[site]
+                              for site in sorted(jump_tables))))
     return functions, call_targets, branch_sources
 
 
@@ -185,7 +279,7 @@ def discover_functions(words, base, entry_points):
                  evidence=tuple(seeds[f.seed]), labels=f.labels,
                  resume_sites=f.resume_sites,
                  indirect_sites=f.indirect_sites, reachable=f.reachable,
-                 tail_calls=f.tail_calls)
+                 tail_calls=f.tail_calls, jump_tables=f.jump_tables)
         for f in functions]
     functions.sort(key=lambda f: f.start)
     for first, second in zip(functions, functions[1:]):
