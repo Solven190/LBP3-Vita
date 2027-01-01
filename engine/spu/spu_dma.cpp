@@ -76,6 +76,8 @@ bool is_write_channel(std::uint32_t channel) {
     case SpuMfc::kWrTagUpdate:
     case SpuMfc::kWrOutMbox:
     case SpuMfc::kWrOutIntrMbox:
+    case SpuMfc::kWrEventMask:
+    case SpuMfc::kWrEventAck:
         return true;
     default:
         return false;
@@ -88,7 +90,9 @@ bool is_read_channel(std::uint32_t channel) {
            channel == SpuMfc::kRdInMbox ||
            channel == SpuMfc::kRdSigNotify1 ||
            channel == SpuMfc::kRdSigNotify2 ||
-           channel == SpuMfc::kRdAtomicStat;
+           channel == SpuMfc::kRdAtomicStat ||
+           channel == SpuMfc::kRdEventStat ||
+           channel == SpuMfc::kRdEventMask;
 }
 
 } // namespace
@@ -127,6 +131,10 @@ const char* spu_dma_error_name(SpuDmaError error) {
         return "signal_empty";
     case SpuDmaError::AtomicStatNotReady:
         return "atomic_stat_not_ready";
+    case SpuDmaError::EventUnsupported:
+        return "event_unsupported";
+    case SpuDmaError::EventStatNotReady:
+        return "event_stat_not_ready";
     }
     return "dma_unknown";
 }
@@ -181,6 +189,7 @@ bool SpuMfc::write_channel(std::uint32_t channel,
         // all differ only when a transfer is still in flight,
         // which this model does not have yet.
         pending_status_ = completed_tags_ & tag_mask_;
+        event_pending_ |= kEventTagStatus;
         return true;
     case kWrOutMbox:
         if (out_mbox_) {
@@ -193,6 +202,20 @@ bool SpuMfc::write_channel(std::uint32_t channel,
             return refuse(SpuDmaError::MailboxFull, channel, value);
         }
         out_intr_mbox_ = value;
+        return true;
+    case kWrEventMask:
+        if (value & ~kEventSupported) {
+            return refuse(SpuDmaError::EventUnsupported, channel,
+                          value);
+        }
+        event_mask_ = value;
+        return true;
+    case kWrEventAck:
+        if (value & ~kEventSupported) {
+            return refuse(SpuDmaError::EventUnsupported, channel,
+                          value);
+        }
+        event_pending_ &= ~value;
         return true;
     default:
         return refuse(SpuDmaError::ChannelUnsupported, channel,
@@ -243,6 +266,18 @@ std::optional<std::uint32_t> SpuMfc::read_channel(
         atomic_status_.reset();
         return status;
     }
+    if (channel == kRdEventMask) {
+        return event_mask_;
+    }
+    if (channel == kRdEventStat) {
+        const std::uint32_t reported =
+            event_pending_ & event_mask_;
+        if (reported == 0) {
+            refuse(SpuDmaError::EventStatNotReady, channel, 0);
+            return std::nullopt;
+        }
+        return reported;
+    }
     // Tag status: reading it with no update requested would block
     // on hardware. Lifted code cannot block, so it is a named
     // refusal instead of an invented status.
@@ -262,6 +297,8 @@ std::uint32_t SpuMfc::channel_count(std::uint32_t channel) const {
         return pending_status_ ? 1 : 0;
     case kRdAtomicStat:
         return atomic_status_ ? 1 : 0;
+    case kRdEventStat:
+        return (event_pending_ & event_mask_) != 0 ? 1 : 0;
     case kWrOutMbox:
         return out_mbox_ ? 0 : 1;
     case kWrOutIntrMbox:
@@ -288,6 +325,7 @@ bool SpuMfc::host_write_in_mbox(std::uint32_t value) {
     in_mbox_[(in_mbox_head_ + in_mbox_count_) % kInMboxCapacity] =
         value;
     ++in_mbox_count_;
+    event_pending_ |= kEventMailboxWritten;
     return true;
 }
 
@@ -298,6 +336,7 @@ std::optional<std::uint32_t> SpuMfc::host_read_out_mbox() {
     }
     std::uint32_t value = *out_mbox_;
     out_mbox_.reset();
+    event_pending_ |= kEventPuMboxAvailable;
     return value;
 }
 
@@ -308,6 +347,7 @@ std::optional<std::uint32_t> SpuMfc::host_read_out_intr_mbox() {
     }
     std::uint32_t value = *out_intr_mbox_;
     out_intr_mbox_.reset();
+    event_pending_ |= kEventPuIntrMboxAvailable;
     return value;
 }
 
@@ -324,6 +364,8 @@ bool SpuMfc::host_write_signal(std::uint32_t channel,
     } else {
         signal_[index] = value;
     }
+    event_pending_ |=
+        index == 0 ? kEventSignal1 : kEventSignal2;
     return true;
 }
 
@@ -333,6 +375,15 @@ bool SpuMfc::host_set_signal_mode(std::uint32_t channel,
         return refuse(SpuDmaError::ChannelUnsupported, channel, 0);
     }
     signal_mode_[channel - kRdSigNotify1] = mode;
+    return true;
+}
+
+bool SpuMfc::host_raise_event(std::uint32_t bits) {
+    if (bits & ~kEventSupported) {
+        return refuse(SpuDmaError::EventUnsupported, kRdEventStat,
+                      bits);
+    }
+    event_pending_ |= bits;
     return true;
 }
 
@@ -489,6 +540,7 @@ void SpuMfc::break_reservation(std::uint64_t ea,
     if (reserved_ea_ && ea < *reserved_ea_ + kAtomicLine &&
         *reserved_ea_ < ea + size) {
         reserved_ea_.reset();
+        event_pending_ |= kEventLlrLost;
     }
 }
 

@@ -30,6 +30,8 @@ enum class SpuDmaError {
     MailboxEmpty,
     SignalEmpty,
     AtomicStatNotReady,
+    EventUnsupported,
+    EventStatNotReady,
 };
 
 // Stable trap names for lifted code and logs.
@@ -77,6 +79,25 @@ const char* spu_dma_error_name(SpuDmaError error);
 // processor would. Reading the status with none pending would
 // stall on hardware; here it is a named refusal.
 //
+// Events synchronise the program on several sources at once
+// through RdEventStat (0), WrEventMask (1), WrEventAck (2) and
+// RdEventMask (11). Only bits whose sources this model has are
+// supported: tag status update (0x001), inbound mailbox written
+// (0x010), PU interrupt-mailbox available (0x040), PU mailbox
+// available (0x080), signal 2 (0x100), signal 1 (0x200) and
+// lock-line reservation lost (0x400). Modelled sources raise
+// their bit (a host inbound-mailbox or signal write, a host
+// draining an outbound mailbox, a tag update, a broken
+// reservation) and the host can raise supported bits directly.
+// Status reads report pending bits with the mask applied and
+// clear nothing; only an acknowledge clears, and only the bits
+// it names. A masked event stays pending unreported until
+// unmasked. Masking, acknowledging or raising an unsupported
+// bit (for example the decrementer, whose source is not
+// modelled) refuses by name with state unchanged, as does
+// reading status with nothing masked pending, which would
+// block on hardware.
+//
 // Transfers complete synchronously in this model, so fence and
 // barrier command variants are accepted with the plain command:
 // their ordering is trivially satisfied. Asynchronous timing,
@@ -106,6 +127,24 @@ public:
     static constexpr std::uint32_t kRdInMbox = 29;
     static constexpr std::uint32_t kWrOutIntrMbox = 30;
     static constexpr std::uint32_t kRdAtomicStat = 27;
+    static constexpr std::uint32_t kRdEventStat = 0;
+    static constexpr std::uint32_t kWrEventMask = 1;
+    static constexpr std::uint32_t kWrEventAck = 2;
+    static constexpr std::uint32_t kRdEventMask = 11;
+
+    // Supported event bits, from the public Cell assignment.
+    static constexpr std::uint32_t kEventTagStatus = 0x001;
+    static constexpr std::uint32_t kEventMailboxWritten = 0x010;
+    static constexpr std::uint32_t kEventPuIntrMboxAvailable =
+        0x040;
+    static constexpr std::uint32_t kEventPuMboxAvailable = 0x080;
+    static constexpr std::uint32_t kEventSignal2 = 0x100;
+    static constexpr std::uint32_t kEventSignal1 = 0x200;
+    static constexpr std::uint32_t kEventLlrLost = 0x400;
+    static constexpr std::uint32_t kEventSupported =
+        kEventTagStatus | kEventMailboxWritten |
+        kEventPuIntrMboxAvailable | kEventPuMboxAvailable |
+        kEventSignal2 | kEventSignal1 | kEventLlrLost;
 
     // How a host signal write combines with an unread register.
     enum class SignalMode { Overwrite, LogicalOr };
@@ -129,6 +168,10 @@ public:
                            std::uint32_t value);
     bool host_set_signal_mode(std::uint32_t channel,
                               SignalMode mode);
+    // Host event injection: raise supported event bits. An
+    // unsupported bit refuses the whole request by name and
+    // raises none of it.
+    bool host_raise_event(std::uint32_t bits);
 
     SpuDmaError last_error() const { return last_error_; }
     std::uint32_t last_error_channel() const {
@@ -177,6 +220,8 @@ private:
                                   SignalMode::Overwrite};
 
     std::uint32_t tag_mask_ = 0;
+    std::uint32_t event_mask_ = 0;
+    std::uint32_t event_pending_ = 0;
     // Tag groups whose transfers have completed and whose status
     // has not been reported yet.
     std::uint32_t completed_tags_ = 0;

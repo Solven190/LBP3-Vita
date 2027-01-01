@@ -173,6 +173,17 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   conditional write whose reserved line changed reports failure
   on the RdAtomicStat channel and writes nothing, and a DMA
   write overlapping the reserved line breaks the reservation.
+  Events synchronise the program on several sources at once
+  through RdEventStat/WrEventMask/WrEventAck/RdEventMask, for
+  the bits whose sources are modelled (tag status, inbound
+  mailbox written, PU mailbox and interrupt-mailbox available,
+  signal 1/2, lock-line reservation lost): modelled sources
+  raise their bit, status reports pending bits with the mask
+  applied and clears nothing, only an acknowledge clears the
+  bits it names, and a masked event stays pending unreported
+  until unmasked. Masking, acknowledging or raising an
+  unsupported bit, or reading status with nothing masked
+  pending, refuses by name with state unchanged.
   Stall-and-notify list elements and asynchronous timing are
   not modelled and refuse by name.
 
