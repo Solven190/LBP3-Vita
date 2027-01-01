@@ -38,8 +38,8 @@ def _sign(value, bits):
     return value - (1 << bits) if value >> (bits - 1) else value
 
 
-# RR format: 11-bit opcode -> mnemonic. Multiply and
-# double-precision forms are not decoded yet.
+# RR format: 11-bit opcode -> mnemonic. Double-precision
+# forms are not decoded yet.
 _RR_FORM = {
     0x00D: "rdch",
     0x00F: "rchcnt",
@@ -56,6 +56,14 @@ _RR_FORM = {
     0x240: "cgt",
     0x241: "xor",
     0x3C0: "ceq",
+    0x3C4: "mpy",
+    0x3C5: "mpyh",
+    0x3C6: "mpyhh",
+    0x3C7: "mpys",
+    0x3CC: "mpyu",
+    0x3CE: "mpyhhu",
+    0x346: "mpyhha",
+    0x34E: "mpyhhau",
     0x10D: "wrch",
     0x1A8: "bi",
     0x1A9: "bisl",
@@ -74,6 +82,8 @@ _RI10_FORM = {
     0x44: "xori",
     0x4C: "cgti",
     0x7C: "ceqi",
+    0x74: "mpyi",
+    0x75: "mpyui",
     0x24: "stqd",
     0x34: "lqd",
 }
@@ -102,6 +112,8 @@ _RI7_FORM = {
 }
 
 # RRR format: 4-bit opcode -> mnemonic. rc sits above rb.
+# mpya is decoded separately below: its fields sit rotated
+# against selb/shufb (rt on top, rc at the bottom).
 _RRR_FORM = {0x08: "selb", 0x0B: "shufb"}
 
 
@@ -111,6 +123,10 @@ def decode(word, address=0):
     rb = (word >> 14) & 0x7F
 
     op4 = word >> 28
+    if op4 == 0x0C:
+        return Instr("mpya", address, word,
+                     {"rt": (word >> 21) & 0x7F, "ra": ra,
+                      "rb": rb, "rc": rt})
     if op4 in _RRR_FORM:
         return Instr(_RRR_FORM[op4], address, word,
                      {"rt": rt, "ra": ra, "rb": rb,

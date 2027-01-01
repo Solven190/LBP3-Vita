@@ -125,9 +125,16 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   sets `pc` and returns. Channel instructions (`rdch`, `wrch`,
   `rchcnt`) lift against the MFC model in
   `engine/spu/spu_dma.hpp` when the caller binds one; with none
-  bound they trap by name (`channel_unavailable`). Multiply,
-  halfword/byte forms and double-precision forms are not
-  decoded yet and trap by name.
+  bound they trap by name (`channel_unavailable`). The multiply
+  family works on the 16-bit halves of each word lane: low-half
+  `mpy`/`mpyu`, immediate `mpyi`/`mpyui` (the immediate
+  sign-extends to 16 bits first), multiply-and-add `mpya` (its
+  RRR fields sit rotated against `selb`/`shufb`: rt on top, rc
+  at the bottom), high-half `mpyh` (product shifted left 16),
+  `mpys` (sign-extended high half of the product), and
+  `mpyhh`/`mpyhha`/`mpyhhu`/`mpyhhau`, the accumulate forms
+  adding into rt itself. Halfword/byte forms and
+  double-precision forms are not decoded yet and trap by name.
   SPU single precision is not IEEE 754 (extended exponent range,
   flush behaviour); lifted float arithmetic is host float for now
   and exact Cell results are not claimed.

@@ -57,6 +57,44 @@ def _emit(instr, targets, block=()):
         b = f"{_reg(ops['rb'])}[lane]"
         c = f"{_reg(ops['rc'])}[lane]"
         return _lanes(f"{rt}[lane] = ({a} & ~{c}) | ({b} & {c});")
+    if m in ("mpy", "mpyu", "mpyh", "mpys", "mpyhh", "mpyhha",
+             "mpyhhu", "mpyhhau", "mpyi", "mpyui", "mpya"):
+        # Every multiply form works on the 16-bit halves of each
+        # word lane; the signed forms sign-extend the half first.
+        a = f"{_reg(ops['ra'])}[lane]"
+        b = f"{_reg(ops['rb'])}[lane]" if "rb" in ops else None
+        lo_a = f"std::bit_cast<std::int32_t>({a} << 16) >> 16"
+        lo_b = (f"std::bit_cast<std::int32_t>({b} << 16) >> 16"
+                if b else None)
+        hi_a = f"std::bit_cast<std::int32_t>({a}) >> 16"
+        hi_b = (f"std::bit_cast<std::int32_t>({b}) >> 16"
+                if b else None)
+        def cast(expr):
+            return f"std::bit_cast<std::uint32_t>({expr})"
+        if m == "mpy":
+            expr = cast(f"({lo_a}) * ({lo_b})")
+        elif m == "mpyu":
+            expr = f"({a} & 0xFFFFu) * ({b} & 0xFFFFu)"
+        elif m == "mpyi":
+            expr = cast(f"({lo_a}) * {ops['imm']}")
+        elif m == "mpyui":
+            expr = f"({a} & 0xFFFFu) * {ops['imm'] & 0xFFFF}u"
+        elif m == "mpya":
+            c = f"{_reg(ops['rc'])}[lane]"
+            expr = f"{cast(f'({lo_a}) * ({lo_b})')} + {c}"
+        elif m == "mpyh":
+            expr = f"{cast(f'({hi_a}) * ({lo_b})')} << 16"
+        elif m == "mpys":
+            expr = cast(f"(({lo_a}) * ({lo_b})) >> 16")
+        elif m == "mpyhh":
+            expr = cast(f"({hi_a}) * ({hi_b})")
+        elif m == "mpyhha":
+            expr = f"{cast(f'({hi_a}) * ({hi_b})')} + {rt}[lane]"
+        elif m == "mpyhhu":
+            expr = f"({a} >> 16) * ({b} >> 16)"
+        else:  # mpyhhau
+            expr = f"({a} >> 16) * ({b} >> 16) + {rt}[lane]"
+        return _lanes(f"{rt}[lane] = {expr};")
     if m == "shufb":
         # Each control byte selects a byte of ra (0x00-0x0F) or
         # rb (0x10-0x1F), or a constant: 10xxxxxx is 0x80,
