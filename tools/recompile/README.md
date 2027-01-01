@@ -122,7 +122,14 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `cgti`), single-precision
   `fa`/`fs`/`fm` and fused `fma`/`fms`/`fnms` (RRR fields
   rotated as with `mpya`; the multiplication is exact and
-  rounded once), quadword local-store `lqd`/`stqd` (effective
+  rounded once), float compares `fceq`/`fcgt` and magnitude
+  `fcmeq`/`fcmgt` (all-ones or zero per lane; two zeros equal
+  and never greater, NaN false), and float/integer converts
+  `csflt`/`cuflt` (integer to float divided by 2**scale) and
+  `cflts`/`cfltu` (multiplied by 2**scale, truncated, saturated
+  to the signed/unsigned range; scale from the I8 field, valid
+  0..127, outside that a named `scale_undefined` trap writing
+  nothing), quadword local-store `lqd`/`stqd` (effective
   address aligned down to 16 bytes, bounds checked for the whole
   quadword so a failed access changes nothing), and branches
   (`br`/`bra`/`brsl`/`brasl`, conditional `brz`/`brnz` testing

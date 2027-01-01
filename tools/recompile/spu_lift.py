@@ -600,6 +600,55 @@ def _emit(instr, targets, block=()):
         oper = {"fa": "+", "fs": "-", "fm": "*"}[m]
         return _lanes(f"{rt}[lane] = std::bit_cast<std::uint32_t>("
                       f"{a} {oper} {b});")
+    if m in ("fceq", "fcmeq", "fcgt", "fcmgt"):
+        # All-ones or zero per lane. Host float comparison, as
+        # with fa/fs/fm: two zeros compare equal and never
+        # greater, NaN compares false, and the magnitude forms
+        # compare absolute values, as documented.
+        a = f"std::bit_cast<float>({_reg(ops['ra'])}[lane])"
+        b = f"std::bit_cast<float>({_reg(ops['rb'])}[lane])"
+        if m in ("fcmeq", "fcmgt"):
+            a, b = f"std::fabs({a})", f"std::fabs({b})"
+        oper = "==" if m in ("fceq", "fcmeq") else ">"
+        return _lanes(f"{rt}[lane] = ({a} {oper} {b}) "
+                      f"? 0xFFFFFFFFu : 0u;")
+    if m in ("csflt", "cuflt", "cflts", "cfltu"):
+        # Scale is documented valid from 0 to 127; outside that
+        # the result is undefined, so trap by name and write
+        # nothing instead of guessing.
+        scale = ops["imm"]
+        if not 0 <= scale <= 127:
+            return [f"s.trap_named(0x{instr.address:x}, "
+                    f"0x{instr.word:08x}, \"scale_undefined\");",
+                    "return;"]
+        a = f"{_reg(ops['ra'])}[lane]"
+        if m in ("csflt", "cuflt"):
+            # Exact in double, scaled exactly, rounded once to
+            # float. Host float, as with fa/fs/fm.
+            src = (f"std::bit_cast<std::int32_t>({a})"
+                   if m == "csflt" else a)
+            return _lanes(
+                f"{rt}[lane] = std::bit_cast<std::uint32_t>("
+                f"static_cast<float>(std::ldexp("
+                f"static_cast<double>({src}), {-scale})));")
+        # Multiply by 2**scale exactly in double, truncate
+        # toward zero, saturate to the documented range. NaN is
+        # guarded to zero: its documented result is unproven and
+        # a host cast would be undefined behaviour.
+        product = (f"std::ldexp(static_cast<double>("
+                   f"std::bit_cast<float>({a})), {scale})")
+        if m == "cflts":
+            expr = (f"(std::isnan({product}) ? 0u : "
+                    f"{product} > 2147483647.0 ? 0x7FFFFFFFu : "
+                    f"{product} < -2147483648.0 ? 0x80000000u : "
+                    f"std::bit_cast<std::uint32_t>("
+                    f"static_cast<std::int32_t>({product})))")
+        else:
+            expr = (f"(std::isnan({product}) || {product} < 0.0 "
+                    f"? 0u : {product} > 4294967295.0 "
+                    f"? 0xFFFFFFFFu : static_cast<std::uint32_t>("
+                    f"{product}))")
+        return _lanes(f"{rt}[lane] = {expr};")
     if m in ("lqd", "stqd"):
         ea = f"({_reg(ops['ra'])}[0] + {ops['disp']})"
         if m == "lqd":

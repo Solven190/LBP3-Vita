@@ -112,6 +112,21 @@ _RR_FORM = {
     0x2C4: "fa",
     0x2C5: "fs",
     0x2C6: "fm",
+    0x3C2: "fceq",
+    0x3CA: "fcmeq",
+    0x2C2: "fcgt",
+    0x2CA: "fcmgt",
+}
+
+# Convert format: 10-bit opcode, then an I8 scale field. The
+# scale is 155 - I8 for integer-to-float and 173 - I8 for
+# float-to-integer, documented valid from 0 to 127; the decoder
+# reports the scale as imm and the lift traps outside the range.
+_CONVERT_FORM = {
+    0x1DA: "csflt",
+    0x1DB: "cuflt",
+    0x1D8: "cflts",
+    0x1D9: "cfltu",
 }
 
 # RI10 format: 8-bit opcode -> mnemonic. The immediate is signed
@@ -230,6 +245,14 @@ def decode(word, address=0):
             "br", "brsl", "brz", "brnz", "brhz", "brhnz") else 0
         return Instr(mnemonic, address, word,
                      {"rt": rt, "target": (base + 4 * imm) & 0xFFFFFFFF})
+
+    op10 = word >> 22
+    if op10 in _CONVERT_FORM:
+        mnemonic = _CONVERT_FORM[op10]
+        i8 = (word >> 14) & 0xFF
+        base = 155 if mnemonic in ("csflt", "cuflt") else 173
+        return Instr(mnemonic, address, word,
+                     {"rt": rt, "ra": ra, "imm": base - i8})
 
     op8 = word >> 24
     if op8 in _RI10_FORM:
