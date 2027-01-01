@@ -102,6 +102,23 @@ def reference(words, entry, memory_image=False):
             signed = gpr[o["ra"]] - (1 << 64) if gpr[o["ra"]] >> 63 \
                 else gpr[o["ra"]]
             gpr[o["rt"]] = (signed * o["si"]) & MASK
+        elif m == "rlwinm":
+            v = gpr[o["ra"]] & 0xFFFFFFFF
+            sh = o["sh"]
+            v = ((v << sh) | (v >> ((32 - sh) & 31))) & 0xFFFFFFFF
+            mask = 0
+            for bit in range(32):
+                if o["mb"] <= o["me"]:
+                    inside = o["mb"] <= bit <= o["me"]
+                else:
+                    inside = bit >= o["mb"] or bit <= o["me"]
+                if inside:
+                    mask |= 1 << (31 - bit)
+            gpr[o["rt"]] = v & mask
+            if ins.mnemonic.endswith("."):
+                signed = gpr[o["rt"]] - (1 << 32) \
+                    if gpr[o["rt"]] >> 31 else gpr[o["rt"]]
+                cr[0] = (signed > 0) - (signed < 0)
         elif m == "lwzx":
             ea = (gpr[o["ra"]] if o["ra"] else 0) + gpr[o["rb"]]
             gpr[o["rt"]] = int.from_bytes(memory[ea:ea + 4], "big")

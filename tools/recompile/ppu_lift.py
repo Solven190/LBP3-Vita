@@ -62,6 +62,27 @@ def _emit(instr, targets):
         oper = {"ori": "|", "oris": "|", "xori": "^", "xoris": "^",
                 "andi": "&", "andis": "&"}[m]
         return done([f"{rt} = {_gpr(ops['ra'])} {oper} {value}ULL;"])
+    if m == "rlwinm":
+        # 32-bit rotate and mask; the upper half of the destination
+        # is zeroed. The mask is folded here from mb/me.
+        mask = 0
+        for bit in range(32):
+            if ops["mb"] <= ops["me"]:
+                inside = ops["mb"] <= bit <= ops["me"]
+            else:
+                inside = bit >= ops["mb"] or bit <= ops["me"]
+            if inside:
+                mask |= 1 << (31 - bit)
+        sh = ops["sh"]
+        lines = [
+            f"{{ std::uint32_t v = static_cast<std::uint32_t>("
+            f"{_gpr(ops['ra'])});",
+            f"  v = (v << {sh}) | (v >> {(32 - sh) & 31});",
+            f"  {rt} = v & 0x{mask:08x}u; }}",
+        ]
+        if record:
+            lines.append(f"s.record32({rt});")
+        return lines
     if m == "mulli":
         return [f"{rt} = static_cast<std::uint64_t>("
                 f"static_cast<std::int64_t>({_gpr(ops['ra'])}) * {ops['si']});"]

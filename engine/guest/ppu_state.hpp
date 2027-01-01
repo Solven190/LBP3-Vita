@@ -47,6 +47,12 @@ struct PpuState {
     void record(std::uint64_t value) {
         set_cr(0, static_cast<std::int64_t>(value), 0);
     }
+    // Record form of a 32-bit instruction: CR0 from the low word.
+    void record32(std::uint64_t value) {
+        set_cr(0, static_cast<std::int64_t>(
+                      static_cast<std::int32_t>(value)),
+               0);
+    }
 };
 
 // Big-endian guest loads and stores. The guest address is the arena

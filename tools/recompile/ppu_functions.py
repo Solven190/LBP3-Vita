@@ -81,11 +81,13 @@ def _jump_table_at(words, base, end, site):
 
     The nine contiguous instructions are: cmpli index, count-1;
     bc greater-than to the default; addis/addi building a constant
-    table base; mulli scaling the index by 4; add forming the entry
-    address; lwzx loading the target; mtctr; bcctr. Every register
-    in the chain is distinct. A partial shape is not a table and
-    returns None; a full shape with a bad table or entry is a named
-    error, because the evidence says a table exists there.
+    table base; the index scaled by 4, either mulli by 4 or the
+    rlwinm slwi form (sh=2, mb=0, me=29, no record); add forming
+    the entry address; lwzx loading the target; mtctr; bcctr.
+    Every register in the chain is distinct. A partial shape is
+    not a table and returns None; a full shape with a bad table or
+    entry is a named error, because the evidence says a table
+    exists there.
     """
     start = (site - base) // 4
     if start + 9 > len(words):
@@ -95,10 +97,11 @@ def _jump_table_at(words, base, end, site):
     except UnknownInstruction:
         return None
     names = [ins.mnemonic for ins in seq]
-    if names != ["cmpli", "bc", "addis", "addi", "mulli", "add",
-                 "lwzx", "mtctr", "bcctr"]:
+    if names[:4] != ["cmpli", "bc", "addis", "addi"] or \
+            names[4] not in ("mulli", "rlwinm") or \
+            names[5:] != ["add", "lwzx", "mtctr", "bcctr"]:
         return None
-    cmp_ins, bc_ins, lis, addi, mulli, add, lwzx, mtctr, bcctr = seq
+    cmp_ins, bc_ins, lis, addi, scale, add, lwzx, mtctr, bcctr = seq
     index = cmp_ins.ops["ra"]
     count = cmp_ins.ops["ui"] + 1
     if cmp_ins.ops.get("l"):
@@ -110,8 +113,14 @@ def _jump_table_at(words, base, end, site):
     if lis.ops["ra"] or addi.ops["rt"] != table_reg or \
             addi.ops["ra"] != table_reg:
         return None
-    offset_reg = mulli.ops["rt"]
-    if mulli.ops["ra"] != index or mulli.ops["si"] != 4:
+    offset_reg = scale.ops["rt"]
+    if scale.ops["ra"] != index:
+        return None
+    if scale.mnemonic == "mulli":
+        if scale.ops["si"] != 4:
+            return None
+    elif (scale.ops["sh"], scale.ops["mb"], scale.ops["me"]) != \
+            (2, 0, 29):
         return None
     addr_reg = add.ops["rt"]
     if {add.ops["ra"], add.ops["rb"]} != {table_reg, offset_reg}:

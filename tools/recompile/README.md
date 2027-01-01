@@ -6,9 +6,12 @@ for ps3recomp (MIT, study only, no code copied) is in
 [docs/LAYOUT.md](../../docs/LAYOUT.md).
 
 - `ppu_decode.py` — table-driven decoder for a documented core set:
-  arithmetic, logic, compares, loads and stores, branches, and
-  LR/CTR moves. An unknown encoding raises `UnknownInstruction`
-  naming its address and word; nothing is guessed.
+  arithmetic, logic, compares, loads and stores, branches, LR/CTR
+  moves, and `rlwinm` in all its rotate/mask forms (the record form
+  sets CR0 from the 32-bit result). The neighbouring rotate forms
+  (`rlwimi`, `rlwnm`, `rld*`) are not decoded yet. An unknown
+  encoding raises `UnknownInstruction` naming its address and word;
+  nothing is guessed.
 - `ppu_lift.py` — generates one readable C++ function per block,
   running against `lbp3::PpuState` and `GuestMemory`
   (`engine/guest/ppu_state.hpp`). A branch outside the block sets
@@ -22,8 +25,9 @@ for ps3recomp (MIT, study only, no code copied) is in
   functions branching to one target make that convergence point a
   shared-tail seed. A jump table is recognised only from its full
   documented pattern: `cmpli` bounds check, greater-than branch to
-  the default, `addis`/`addi` constant table base, `mulli` scaling
-  the index by 4, `add`, `lwzx` table load, `mtctr`, `bcctr`, with
+  the default, `addis`/`addi` constant table base, the index scaled
+  by 4 (`mulli` by 4, or the `rlwinm` slwi form sh=2, mb=0, me=29
+  with no record), `add`, `lwzx` table load, `mtctr`, `bcctr`, with
   every register in the chain distinct. Its entries are recorded in
   `jump_tables` and become labels; a table or entry outside the
   image or misaligned is a named error. A partial shape is not a

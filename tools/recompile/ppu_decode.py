@@ -26,7 +26,7 @@ class Instr:
     def text(self):
         parts = [self.mnemonic]
         for key in ("rt", "ra", "rb", "bf", "bo", "bi", "si", "ui",
-                    "d", "ds", "li", "spr"):
+                    "d", "ds", "li", "spr", "sh", "mb", "me"):
             if key in self.ops:
                 parts.append(f"{key}={self.ops[key]}")
         return " ".join(parts)
@@ -124,6 +124,17 @@ def decode(word, address=0):
         if mnemonic == "ori" and word == 0x60000000:
             mnemonic = "nop"
         return Instr(mnemonic, address, word, ops)
+
+    if op == 21:  # rlwinm, M-form
+        # The encoding names the source rs and the destination ra;
+        # normalize so rt is always the written register. Every
+        # sh/mb/me value is a documented form; the neighbouring
+        # rotate forms (rlwimi, rlwnm, rld*) stay unknown below.
+        mnemonic = "rlwinm." if f["rc"] else "rlwinm"
+        return Instr(mnemonic, address, word,
+                     {"rt": f["ra"], "ra": f["rt"],
+                      "sh": f["rb"], "mb": (word >> 6) & 31,
+                      "me": (word >> 1) & 31})
 
     if op in _DS_FORM:
         if word & 3:

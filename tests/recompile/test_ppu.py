@@ -137,6 +137,21 @@ def reference(words, gpr, memory):
                 "srw": (a & 0xFFFFFFFF) >> (sh & 31) if sh < 32 else 0,
                 "sraw": s32(a) >> (sh & 31 if sh < 32 else 31),
             }[m] & MASK
+        elif m == "rlwinm":
+            v = gpr[o["ra"]] & 0xFFFFFFFF
+            sh = o["sh"]
+            v = ((v << sh) | (v >> ((32 - sh) & 31))) & 0xFFFFFFFF
+            mask = 0
+            for bit in range(32):
+                if o["mb"] <= o["me"]:
+                    inside = o["mb"] <= bit <= o["me"]
+                else:
+                    inside = bit >= o["mb"] or bit <= o["me"]
+                if inside:
+                    mask |= 1 << (31 - bit)
+            gpr[o["rt"]] = v & mask
+            if ins.mnemonic.endswith("."):
+                cmp_cr(0, s32(gpr[o["rt"]]), 0)
         elif m == "mflr":
             gpr[o["rt"]] = lr
         elif m == "mfctr":
@@ -167,7 +182,7 @@ def reference(words, gpr, memory):
                     return gpr, cr, lr, ctr, False, bytes(mem)
         else:
             raise AssertionError(f"reference lacks {m}")
-        if ins.mnemonic.endswith("."):
+        if ins.mnemonic.endswith(".") and m != "rlwinm":
             cmp_cr(0, s64(gpr[o["rt"]]), 0)
         pc = nxt
     return gpr, cr, lr, ctr, False, bytes(mem)
