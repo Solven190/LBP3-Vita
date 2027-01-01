@@ -46,6 +46,15 @@ for ps3recomp (MIT, study only, no code copied) is in
   direct labels, call resume sites) dispatches, so returns and
   indirect branches to known entries work. An address with no
   chunk traps by name (`unknown_pc`), as does the step limit.
+- `pipeline.py` — the end-to-end path from ELF bytes to lifted
+  C++: load segments and apply relocations (`tools/elf`), discover
+  functions from the entry point, then lift with the dispatcher.
+  Each stage feeds the next and a failure stops the pipeline at
+  its stage, named by stage and reason, with no generated source.
+  The result carries the loaded image beside the source, so a
+  caller maps the image into guest memory at the load base and
+  runs the dispatcher against it. The command line form writes
+  the generated source only on success.
 
 Not yet: floating point, AltiVec/VMX, SPRs beyond LR/CTR, XER and
 overflow forms, and load/store update and string forms. Each
