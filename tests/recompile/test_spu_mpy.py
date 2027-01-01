@@ -163,8 +163,8 @@ class SpuMpyTests(unittest.TestCase):
             (5, 6, 7, 8))
         self.assertEqual(decode(mpyi(1, 2, -512), BASE).ops["imm"],
                          -512)
-        # Adjacent RRR float forms stay unknown, named.
-        for word in ((0x0D << 28) | 1, 0xFFFFFFFF):
+        # Unused RRR encodings stay unknown, named.
+        for word in ((0x09 << 28) | 1, 0x9FFFFFFF):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

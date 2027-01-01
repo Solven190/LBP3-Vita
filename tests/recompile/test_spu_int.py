@@ -196,9 +196,9 @@ class SpuIntTests(unittest.TestCase):
         self.assertEqual(decode(selb(1, 2, 3, 4), BASE).ops["rc"], 4)
         # Adjacent forms stay unknown, named by address and word:
         # the would-be byte add (no such instruction),
-        # fma (RRR), and an all-ones word.
-        for word in (rr(0x0D0, 1, 2, 3), rrr(0x0D, 1, 2, 3, 4),
-                     0xFFFFFFFF):
+        # unused RRR encodings.
+        for word in (rr(0x0D0, 1, 2, 3), rrr(0x09, 1, 2, 3, 4),
+                     0x9FFFFFFF):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

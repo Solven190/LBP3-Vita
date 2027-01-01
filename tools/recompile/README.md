@@ -120,7 +120,9 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   with sign copies, 32 or more shifting the whole word away),
   word compares (`ceq`, `cgt` signed, `ceqi`,
   `cgti`), single-precision
-  `fa`/`fs`/`fm`, quadword local-store `lqd`/`stqd` (effective
+  `fa`/`fs`/`fm` and fused `fma`/`fms`/`fnms` (RRR fields
+  rotated as with `mpya`; the multiplication is exact and
+  rounded once), quadword local-store `lqd`/`stqd` (effective
   address aligned down to 16 bytes, bounds checked for the whole
   quadword so a failed access changes nothing), and branches
   (`br`/`bra`/`brsl`/`brasl`, conditional `brz`/`brnz` testing

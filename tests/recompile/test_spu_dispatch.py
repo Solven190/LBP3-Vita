@@ -138,13 +138,13 @@ class SpuDispatchTests(unittest.TestCase):
         self.assertIn("overlap", str(caught.exception))
 
     def test_unknown_reachable_named_unreachable_ignored(self):
-        bad = [(0, [0xFFFFFFFF, rr(BI, 0, 0, 0)])]
+        bad = [(0, [0x9FFFFFFF, rr(BI, 0, 0, 0)])]  # unused RRR
         with self.assertRaises(DiscoveryError) as caught:
             discover_spu(bad, 0)
         self.assertIn("unknown instruction", str(caught.exception))
         # The same word after an unconditional return is data, not
         # evidence: discovery does not decode it.
-        ok = [(0, [rr(BI, 0, 0, 0), 0xFFFFFFFF])]
+        ok = [(0, [rr(BI, 0, 0, 0), 0x9FFFFFFF])]
         program = discover_spu(ok, 0)
         self.assertEqual(set(program.chunks), {0})
 

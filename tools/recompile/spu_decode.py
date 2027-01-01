@@ -188,9 +188,12 @@ _RI7_FORM = {
 }
 
 # RRR format: 4-bit opcode -> mnemonic. rc sits above rb.
-# mpya is decoded separately below: its fields sit rotated
-# against selb/shufb (rt on top, rc at the bottom).
+# mpya and the fused float forms are decoded separately below:
+# their fields sit rotated against selb/shufb (rt on top, rc
+# at the bottom).
 _RRR_FORM = {0x08: "selb", 0x0B: "shufb"}
+_RRR_ROTATED_FORM = {0x0C: "mpya", 0x0D: "fnms", 0x0E: "fma",
+                     0x0F: "fms"}
 
 
 def decode(word, address=0):
@@ -199,8 +202,8 @@ def decode(word, address=0):
     rb = (word >> 14) & 0x7F
 
     op4 = word >> 28
-    if op4 == 0x0C:
-        return Instr("mpya", address, word,
+    if op4 in _RRR_ROTATED_FORM:
+        return Instr(_RRR_ROTATED_FORM[op4], address, word,
                      {"rt": (word >> 21) & 0x7F, "ra": ra,
                       "rb": rb, "rc": rt})
     if op4 in _RRR_FORM:

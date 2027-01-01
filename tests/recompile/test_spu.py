@@ -295,7 +295,7 @@ class SpuTests(unittest.TestCase):
         # decoded yet: unknown, named by address and word.
         for word in (rr(0x1F0, 1, 2, 3),      # orx, not yet
                      rr(0x1B3, 1, 2, 3),      # unused, below fsm
-                     0xFFFFFFFF,
+                     0x9FFFFFFF,  # unused RRR encoding
                      rr(0x0D0, 1, 2, 3)):     # byte add, none such
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)

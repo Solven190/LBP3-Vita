@@ -154,9 +154,9 @@ class SpuShufTests(unittest.TestCase):
         self.assertEqual(decode(rotmai(1, 2, 63), BASE).ops["imm"], 63)
         # Adjacent forms stay unknown, named by address and word:
         # the would-be byte add (no such instruction),
-        # fma (RRR), all-ones.
+        # unused RRR encodings.
         for word in (rr(0x0D0, 1, 2, 3),
-                     rrr(0x0D, 1, 2, 3, 4), 0xFFFFFFFF):
+                     rrr(0x09, 1, 2, 3, 4), 0x9FFFFFFF):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

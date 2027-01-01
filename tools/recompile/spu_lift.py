@@ -577,6 +577,20 @@ def _emit(instr, targets, block=()):
             f"  {rt}[2] = (lo1 >> 31) ? 0xFFFFFFFFu : 0u;",
             f"  {rt}[3] = lo1; }}",
         ]
+    if m in ("fma", "fms", "fnms"):
+        # Fused: the multiplication is exact and rounded once,
+        # as documented. Sign flips keep that exactness for the
+        # subtract forms. Host float arithmetic, as with
+        # fa/fs/fm: SPU saturation and flush behaviour are not
+        # modelled yet and exact Cell results are not claimed.
+        a = f"std::bit_cast<float>({_reg(ops['ra'])}[lane])"
+        b = f"std::bit_cast<float>({_reg(ops['rb'])}[lane])"
+        c = f"std::bit_cast<float>({_reg(ops['rc'])}[lane])"
+        expr = {"fma": f"std::fma({a}, {b}, {c})",
+                "fms": f"std::fma({a}, {b}, -({c}))",
+                "fnms": f"std::fma(-({a}), {b}, {c})"}[m]
+        return _lanes(f"{rt}[lane] = std::bit_cast<std::uint32_t>("
+                      f"{expr});")
     if m in ("fa", "fs", "fm"):
         # Host float arithmetic. SPU single precision has an
         # extended exponent range and flush behaviour that are
@@ -690,6 +704,7 @@ def lift_block(words, base_address, function_name, standalone=True):
             '#include "spu/spu_state.hpp"',
             "",
             "#include <bit>",
+            "#include <cmath>",
             "#include <cstdint>",
             "",
             "namespace lbp3::spu {",
