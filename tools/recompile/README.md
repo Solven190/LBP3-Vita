@@ -102,7 +102,11 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
 - `spu_decode.py` / `spu_lift.py` — an SPU core: immediate loads
   (`il`, `ila`, `ilh` into every halfword, `ilhu`/`iohl`
   forming a 32-bit constant from unsigned halves), word add/subtract immediate and register forms
-  (`ai`, `sfi`, `a`, `sf`), word logic register and immediate
+  (`ai`, `sfi`, `a`, `sf`), the carry/borrow family (`addx`,
+  `sfx`, `cgx`, `bgx` reading the least-significant bit of the
+  rt input as carry/borrow-in, the remaining rt input bits
+  reserved; `cg` and `bg` writing only the carry/borrow-out
+  0 or 1), word logic register and immediate
   forms (`and`, `xor`, `nand`, `nor`, `or`, `andc`, `orc`,
   `eqv`, `andi`, `xori`,
   `ori`), bit select (`selb`), byte shuffle (`shufb`; each

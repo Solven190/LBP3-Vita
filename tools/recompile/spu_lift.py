@@ -121,6 +121,27 @@ def _emit(instr, targets, block=()):
                 "nor": f"~({a} | {b})", "andc": f"{a} & ~{b}",
                 "orc": f"{a} | ~{b}", "eqv": f"{a} ^ ~{b}"}[m]
         return _lanes(f"{rt}[lane] = {expr};")
+    if m in ("addx", "cg", "cgx", "sfx", "bg", "bgx"):
+        # Carry/borrow family. The extended forms also read
+        # the least-significant bit of the rt input (the
+        # remaining rt input bits are reserved); cg and bg
+        # write only 0 or 1. Each lane reads its own inputs
+        # before the write, so an aliased target is safe.
+        a = f"{_reg(ops['ra'])}[lane]"
+        b = f"{_reg(ops['rb'])}[lane]"
+        t = f"({rt}[lane] & 1u)"
+        wide_a = f"static_cast<std::uint64_t>({a})"
+        wide_b = f"static_cast<std::uint64_t>({b})"
+        expr = {
+            "addx": f"{a} + {b} + {t}",
+            "cg": f"(({wide_a} + {wide_b}) >> 32) & 1u",
+            "cgx": f"(({wide_a} + {wide_b} + {t}) >> 32) & 1u",
+            "sfx": f"{b} - {a} - 1u + {t}",
+            "bg": f"({b} >= {a}) ? 1u : 0u",
+            "bgx": f"({t} ? ({b} >= {a}) : ({b} > {a}))"
+                   f" ? 1u : 0u",
+        }[m]
+        return _lanes(f"{rt}[lane] = {expr};")
     if m == "selb":
         a = f"{_reg(ops['ra'])}[lane]"
         b = f"{_reg(ops['rb'])}[lane]"
