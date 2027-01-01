@@ -122,6 +122,7 @@ int main() {{
     std::printf("trap_address=%u\\n", s.trap_address);
     std::printf("trap_reason=%s\\n", s.trap_reason);
     std::printf("error_channel=%u\\n", mfc.last_error_channel());
+    std::printf("error_element=%d\\n", mfc.last_error_element());
     std::printf("local=");
     for (std::size_t i = 0; i < {LS_SIZE}; ++i)
         std::printf("%02x", store.data(0)[i]);
@@ -263,9 +264,9 @@ class SpuDmaTests(unittest.TestCase):
         # Reading a write-only command channel.
         self.assert_refused(
             [rdch(3, MFC_LSA), bi(0)], guest, "channel_direction")
-        # A list DMA command is not modelled yet.
+        # An atomic lock-line command is not modelled yet.
         self.assert_refused(
-            dma_words(0x100, 0x200, 32, 1, 0x44, 10) + [bi(0)],
+            dma_words(0x100, 0x200, 32, 1, 0xD0, 10) + [bi(0)],
             guest, "dma_cmd_unsupported")
         # Tag identifier outside the documented 0..31.
         self.assert_refused(

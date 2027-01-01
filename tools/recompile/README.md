@@ -156,11 +156,17 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   byte moves, so an out-of-bounds, misaligned or unsupported
   request is refused by name with no partial write. Transfers
   complete synchronously, so fence/barrier variants share the
-  plain command; list DMA, atomic commands, mailboxes, signals
-  and asynchronous timing are not modelled and refuse by name.
+  plain command. List commands (GETL/PUTL) read 8-byte
+  big-endian elements (transfer size and effective-address low
+  half) from the local store, land each segment 16-byte aligned
+  from the data buffer start, and validate the whole list
+  before a byte moves, so a bad element anywhere refuses by
+  name with its index and transfers nothing. Atomic commands,
+  mailboxes, signals, stall-and-notify list elements and
+  asynchronous timing are not modelled and refuse by name.
 
 Not yet: the rest of VMX and SPU, SPRs beyond LR/CTR, XER and
 overflow forms, FPSCR and VSCR exception bits and rounding-mode
-control, load/store update and string forms, and SPU list DMA,
-mailboxes, signals and SPURS. Each arrives with its own tests,
+control, load/store update and string forms, and SPU mailboxes,
+signals and SPURS. Each arrives with its own tests,
 driven by what real code actually uses.
