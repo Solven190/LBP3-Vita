@@ -13,6 +13,14 @@ sections, needed libraries from the dynamic segment, and imported and
 exported symbols from the standard symbol tables. Ranges that fall
 outside the file are named as errors, not followed.
 
+PS3 PRX structures are parsed by `prx.py` beside this tool: module
+info for a relocatable PRX, the process PRX param segment of a fixed
+executable, library export and import tables with their NID and entry
+tables, and SCE PPU relocation tables from segments and sections.
+NIDs are reported as numbers only; no NID name table is included.
+Truncated tables, tables outside the file and absurd counts are named
+as errors and not followed.
+
 A signed or encrypted SELF container is recognised by its magic and
 reported by name. This tool holds no keys and decrypts nothing; a SELF
 file must be decrypted by the copy's owner before analysis.

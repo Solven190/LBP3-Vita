@@ -13,6 +13,9 @@ import os
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import prx
+
 ELF_MAGIC = b"\x7fELF"
 SELF_MAGIC = b"SCE\x00"
 ELFCLASS64 = 2
@@ -29,16 +32,20 @@ PT_NAMES = {
     4: "PT_NOTE", 6: "PT_PHDR", 7: "PT_TLS",
     0x6474E550: "PT_GNU_EH_FRAME", 0x6474E551: "PT_GNU_STACK",
     0x6474E552: "PT_GNU_RELRO",
+    0x60000001: "PT_PROC_PARAM", 0x60000002: "PT_PROC_PRX_PARAM",
+    0x700000A4: "PT_SCE_PPURELA",
 }
 SHT_NAMES = {
     0: "SHT_NULL", 1: "SHT_PROGBITS", 2: "SHT_SYMTAB", 3: "SHT_STRTAB",
     4: "SHT_RELA", 5: "SHT_HASH", 6: "SHT_DYNAMIC", 7: "SHT_NOTE",
     8: "SHT_NOBITS", 9: "SHT_REL", 11: "SHT_DYNSYM", 14: "SHT_INIT_ARRAY",
     15: "SHT_FINI_ARRAY", 16: "SHT_PREINIT_ARRAY",
+    0x700000A4: "SHT_SCE_PPURELA",
     0x6FFFFFF6: "SHT_GNU_HASH", 0x6FFFFFFD: "SHT_VERDEF",
     0x6FFFFFFE: "SHT_VERNEED", 0x6FFFFFFF: "SHT_VERSYM",
 }
-ET_NAMES = {0: "ET_NONE", 1: "ET_REL", 2: "ET_EXEC", 3: "ET_DYN", 4: "ET_CORE"}
+ET_NAMES = {0: "ET_NONE", 1: "ET_REL", 2: "ET_EXEC", 3: "ET_DYN", 4: "ET_CORE",
+            0xFFA4: "ET_SCE_PPURELEXEC"}
 DT_NAMES = {
     0: "DT_NULL", 1: "DT_NEEDED", 2: "DT_PLTRELSZ", 3: "DT_PLTGOT",
     4: "DT_HASH", 5: "DT_STRTAB", 6: "DT_SYMTAB", 7: "DT_RELA",
@@ -99,6 +106,8 @@ def analyze(data, source="<bytes>"):
         "needed_libraries": [],
         "imports": [],
         "exports": [],
+        "prx": None,
+        "relocations": [],
         "errors": [],
     }
     errors = report["errors"]
@@ -160,6 +169,8 @@ def analyze(data, source="<bytes>"):
     imports, exports = _symbols(data, sections, errors)
     report["imports"] = imports
     report["exports"] = exports
+    report["prx"] = prx.parse_prx(data, phdrs, sections, e_type, errors)
+    report["relocations"] = prx.parse_relocations(data, phdrs, sections, errors)
     return report
 
 
@@ -188,6 +199,7 @@ def _program_headers(data, phoff, phentsize, phnum, errors):
         result.append({
             "index": i,
             "type": PT_NAMES.get(p_type, p_type),
+            "type_id": p_type,
             "flags": "".join([
                 "r" if p_flags & 4 else "-",
                 "w" if p_flags & 2 else "-",
@@ -257,6 +269,7 @@ def _sections(data, shoff, shentsize, shnum, shstrndx, errors):
             "index": section["index"],
             "name": _cstr(names, section["name_offset"]) or "",
             "type": SHT_NAMES.get(section["type_id"], section["type_id"]),
+            "type_id": section["type_id"],
             "flags": section["flags"],
             "addr": section["addr"],
             "offset": section["offset"],
@@ -420,6 +433,30 @@ def format_text(report):
         lines.append(
             f"export: {symbol['name']} ({symbol['bind']} {symbol['type']}) "
             f"value={symbol['value']:#x} size={symbol['size']}")
+    if report["prx"]:
+        info = report["prx"]["info"]
+        lines.append(
+            f"prx: source={info['source']} name={info.get('name', '')}")
+        for library in report["prx"]["exports"]:
+            lines.append(
+                f"prx export library: {library['library']} "
+                f"func={library['num_func']} var={library['num_var']} "
+                f"tls={library['num_tls']} nids="
+                + ",".join(f"{nid:#010x}" for nid in library["nids"]))
+        for library in report["prx"]["imports"]:
+            lines.append(
+                f"prx import library: {library['library']} "
+                f"func={library['num_func']} var={library['num_var']} "
+                f"tls={library['num_tls']} func_nids="
+                + ",".join(f"{nid:#010x}" for nid in library["func_nids"]))
+    if report["relocations"]:
+        by_type = {}
+        for reloc in report["relocations"]:
+            by_type[reloc["type"]] = by_type.get(reloc["type"], 0) + 1
+        lines.append(
+            f"relocations: {len(report['relocations'])} "
+            + " ".join(f"{name}={count}" for name, count in sorted(
+                by_type.items(), key=lambda item: str(item[0]))))
     for error in report["errors"]:
         lines.append(f"error: {error}")
     return "\n".join(lines)

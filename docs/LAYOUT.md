@@ -9,7 +9,8 @@ through the interface named here.
 ```text
 tools/
   inspect/     reads a game folder or ISO, reports its contents
-  elf/         analyzes a decrypted executable, names a SELF as such
+  elf/         analyzes a decrypted executable and its PRX tables,
+               names a SELF as such
   extract/     unpacks the user's copy into a working tree
   recompile/   drives PPU and SPU static recompilation to C/C++
   bake/        textures, geometry, audio and level data to Vita packs
