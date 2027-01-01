@@ -428,6 +428,41 @@ def _emit(instr, targets, block=()):
                 "clgti": f"{a} > 0x{imm:08x}u"}.get(m) or (
             f"std::bit_cast<std::int32_t>({a}) > {ops['imm']}")
         return _lanes(f"{rt}[lane] = ({cond}) ? 0xFFFFFFFFu : 0u;")
+    if m == "fsmbi":
+        # Each immediate bit expands to a byte, left to right;
+        # the mask is known here, so lanes are constants.
+        lanes = []
+        for lane in range(4):
+            value = 0
+            for k in range(4):
+                if ops["imm"] >> (15 - 4 * lane - k) & 1:
+                    value |= 0xFF << (24 - 8 * k)
+            lanes.append(value)
+        return [f"{rt}[{lane}] = 0x{lanes[lane]:08x}u;"
+                for lane in range(4)]
+    if m in ("fsm", "fsmh", "fsmb"):
+        # Rightmost bits of the preferred slot expand left to
+        # right: 4 bits to words, 8 to halfwords, 16 to bytes.
+        # The source is captured first, so aliasing is safe.
+        count, width = {"fsm": (4, 32), "fsmh": (8, 16),
+                        "fsmb": (16, 8)}[m]
+        lines = [f"{{ std::uint32_t mask = "
+                 f"{_reg(ops['ra'])}[0] & 0x{(1 << count) - 1:x}u;"]
+        for lane in range(4):
+            parts = []
+            per = 32 // width
+            for k in range(per):
+                j = lane * per + k
+                shift = 24 - 8 * k if width == 8 else \
+                    16 - 16 * k if width == 16 else 0
+                fill = (1 << width) - 1
+                parts.append(
+                    f"(((mask >> {count - 1 - j}) & 1u) ? "
+                    f"0x{fill << shift:08x}u : 0u)")
+            lines.append(f"  {rt}[{lane}] = " +
+                         " | ".join(parts) + ";")
+        lines.append("}")
+        return lines
     if m == "clz":
         # Leading zeros per word; a zero word gives 32.
         a = f"{_reg(ops['ra'])}[lane]"

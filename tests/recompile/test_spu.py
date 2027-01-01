@@ -293,8 +293,8 @@ class SpuTests(unittest.TestCase):
         self.assertEqual(decode(LNOP, BASE).mnemonic, "lnop")
         # Halfword-shift and double-precision forms are not
         # decoded yet: unknown, named by address and word.
-        for word in (rr(0x1B6, 1, 2, 3),      # fsmb, not yet
-                     ri16(0x065, 1, 0),       # fsmbi, not yet
+        for word in (rr(0x1B0, 1, 2, 3),      # gb, not yet
+                     rr(0x1B1, 1, 2, 3),      # gbh, not yet
                      0xFFFFFFFF,
                      rr(0x0D0, 1, 2, 3)):     # byte add, none such
             with self.assertRaises(UnknownInstruction) as ctx:
@@ -415,7 +415,7 @@ class SpuTests(unittest.TestCase):
 
     def test_unknown_instruction_traps_named(self):
         reg = [[0] * 4 for _ in range(16)]
-        words = [il(3, 1), rr(0x1B6, 1, 2, 3), bi(0)]  # fsmb unknown
+        words = [il(3, 1), rr(0x1B0, 1, 2, 3), bi(0)]  # gb unknown
         got, out = run_generated(words, reg, bytes(64))
         self.assertIn("trapped=1", out)
         self.assertEqual(int(got["trap_address"], 16), BASE + 4)

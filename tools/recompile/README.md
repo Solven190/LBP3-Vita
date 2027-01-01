@@ -177,7 +177,11 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `cntb` ones per byte; `xsbh` low byte of each halfword to
   16 bits, `xshw` low halfword of each word to 32 bits, `xswd`
   low word of each doubleword to 64 bits with the sign filling
-  the left word) take a single source register.
+  the left word) take a single source register. Select-mask
+  generation (`fsmbi` expanding each immediate bit to a byte,
+  `fsmb`/`fsmh`/`fsm` expanding the rightmost 16/8/4 bits of
+  the preferred slot to bytes, halfwords or words, left to
+  right) feeds `selb`.
   SPU single precision is not IEEE 754 (extended exponent range,
   flush behaviour); lifted float arithmetic is host float for now
   and exact Cell results are not claimed.
