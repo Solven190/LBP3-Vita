@@ -38,7 +38,7 @@ def _sign(value, bits):
     return value - (1 << bits) if value >> (bits - 1) else value
 
 
-# RR format: 11-bit opcode -> mnemonic. Multiply, shuffle and
+# RR format: 11-bit opcode -> mnemonic. Multiply and
 # double-precision forms are not decoded yet.
 _RR_FORM = {
     0x00D: "rdch",
@@ -47,6 +47,8 @@ _RR_FORM = {
     0x041: "or",
     0x049: "nor",
     0x058: "rot",
+    0x059: "rotm",
+    0x05A: "rotma",
     0x05B: "shl",
     0x0C0: "a",
     0x0C1: "and",
@@ -90,15 +92,17 @@ _RI16_FORM = {
 _RI18_FORM = {0x21: "ila"}
 
 # RI7 format: 11-bit opcode -> mnemonic. The immediate sits in
-# the rb field: shli takes an unsigned 6-bit count, roti a
-# signed 7-bit count (negative rotates right).
+# the rb field: shli takes an unsigned 6-bit count, the rotate
+# forms a signed 7-bit count (negative rotates or shifts right).
 _RI7_FORM = {
     0x078: "roti",
+    0x079: "rotmi",
+    0x07A: "rotmai",
     0x07B: "shli",
 }
 
 # RRR format: 4-bit opcode -> mnemonic. rc sits above rb.
-_RRR_FORM = {0x08: "selb"}
+_RRR_FORM = {0x08: "selb", 0x0B: "shufb"}
 
 
 def decode(word, address=0):

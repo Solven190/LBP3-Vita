@@ -57,6 +57,63 @@ def _emit(instr, targets, block=()):
         b = f"{_reg(ops['rb'])}[lane]"
         c = f"{_reg(ops['rc'])}[lane]"
         return _lanes(f"{rt}[lane] = ({a} & ~{c}) | ({b} & {c});")
+    if m == "shufb":
+        # Each control byte selects a byte of ra (0x00-0x0F) or
+        # rb (0x10-0x1F), or a constant: 10xxxxxx is 0x80,
+        # 110xxxxx is 0, 111xxxxx is 0xFF. Sources and control
+        # are snapshotted first, so an aliased target is safe.
+        src = ", ".join(
+            [f"{_reg(ops['ra'])}[{i}]" for i in range(4)] +
+            [f"{_reg(ops['rb'])}[{i}]" for i in range(4)])
+        ctrl = ", ".join(f"{_reg(ops['rc'])}[{i}]" for i in range(4))
+        return [
+            "{ std::uint32_t src[8] = {" + src + "};",
+            "  std::uint32_t ctrl[4] = {" + ctrl + "};",
+            "  std::uint32_t out[4] = {0, 0, 0, 0};",
+            "  for (int byte = 0; byte < 16; ++byte) {",
+            "      std::uint32_t c = (ctrl[byte / 4] >>",
+            "          (24 - 8 * (byte % 4))) & 0xFFu;",
+            "      std::uint32_t sel;",
+            "      if (c & 0x80u) {",
+            "          sel = !(c & 0x40u) ? 0x80u :",
+            "              ((c & 0x20u) ? 0xFFu : 0u);",
+            "      } else {",
+            "          int idx = static_cast<int>(c & 0x1Fu);",
+            "          sel = (src[idx / 4] >> (24 - 8 * (idx % 4)))",
+            "              & 0xFFu;",
+            "      }",
+            "      out[byte / 4] |= sel << (24 - 8 * (byte % 4));",
+            "  }",
+            f"  for (int lane = 0; lane < 4; ++lane) "
+            f"{rt}[lane] = out[lane]; }}",
+        ]
+    if m in ("rotm", "rotma"):
+        # Right shift by the two's complement of the low six
+        # count bits; 32 or more shifts the whole word away.
+        a = f"{_reg(ops['ra'])}[lane]"
+        amount = f"((0u - {_reg(ops['rb'])}[lane]) & 63u)"
+        if m == "rotm":
+            return _lanes(
+                f"{rt}[lane] = ({amount} < 32u) "
+                f"? ({a} >> {amount}) : 0u;")
+        return _lanes(
+            f"{rt}[lane] = ({amount} < 32u) ? std::bit_cast<"
+            f"std::uint32_t>(std::bit_cast<std::int32_t>({a}) >> "
+            f"static_cast<int>({amount})) : "
+            f"(({a} >> 31) ? 0xFFFFFFFFu : 0u);")
+    if m in ("rotmi", "rotmai"):
+        a = f"{_reg(ops['ra'])}[lane]"
+        amount = (-ops["imm"]) & 63
+        if amount >= 32:
+            if m == "rotmi":
+                return _lanes(f"{rt}[lane] = 0u;")
+            return _lanes(
+                f"{rt}[lane] = ({a} >> 31) ? 0xFFFFFFFFu : 0u;")
+        if m == "rotmi":
+            return _lanes(f"{rt}[lane] = {a} >> {amount}u;")
+        return _lanes(
+            f"{rt}[lane] = std::bit_cast<std::uint32_t>("
+            f"std::bit_cast<std::int32_t>({a}) >> {amount});")
     if m in ("shl", "rot"):
         a = f"{_reg(ops['ra'])}[lane]"
         b = f"{_reg(ops['rb'])}[lane]"

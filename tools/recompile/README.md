@@ -103,10 +103,16 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   (`il`, `ila`), word add/subtract immediate and register forms
   (`ai`, `sfi`, `a`, `sf`), word logic register and immediate
   forms (`and`, `xor`, `nand`, `nor`, `or`, `andi`, `xori`,
-  `ori`), bit select (`selb`), word shift/rotate register and
-  immediate forms (`shl`, `rot`, `shli`, `roti`; shift counts are
-  the low six bits and 32 or more gives zero, rotate counts the
-  low five bits), word compares (`ceq`, `cgt` signed, `ceqi`,
+  `ori`), bit select (`selb`), byte shuffle (`shufb`; each
+  control byte selects a byte of either source or the constants
+  0, 0x80, 0xFF by its documented pattern), word shift/rotate
+  register and immediate forms (`shl`, `rot`, `shli`, `roti`;
+  shift counts are the low six bits and 32 or more gives zero,
+  rotate counts the low five bits), word masked rotate
+  (`rotm`/`rotma` and immediate `rotmi`/`rotmai`; right shift by
+  the two's complement of the low six count bits, logically or
+  with sign copies, 32 or more shifting the whole word away),
+  word compares (`ceq`, `cgt` signed, `ceqi`,
   `cgti`), single-precision
   `fa`/`fs`/`fm`, quadword local-store `lqd`/`stqd` (effective
   address aligned down to 16 bytes, bounds checked for the whole
@@ -120,8 +126,8 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `rchcnt`) lift against the MFC model in
   `engine/spu/spu_dma.hpp` when the caller binds one; with none
   bound they trap by name (`channel_unavailable`). Multiply,
-  shuffle and double-precision forms are not decoded yet and
-  trap by name.
+  halfword/byte forms and double-precision forms are not
+  decoded yet and trap by name.
   SPU single precision is not IEEE 754 (extended exponent range,
   flush behaviour); lifted float arithmetic is host float for now
   and exact Cell results are not claimed.

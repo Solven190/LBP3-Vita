@@ -291,12 +291,12 @@ class SpuTests(unittest.TestCase):
                          BASE + 20)
         self.assertEqual(decode(bi(0), BASE).mnemonic, "bi")
         self.assertEqual(decode(LNOP, BASE).mnemonic, "lnop")
-        # Multiply, shuffle, channel and double-precision forms are
+        # Multiply, halfword-shift and double-precision forms are
         # not decoded yet: unknown, named by address and word.
         for word in (rr(0x3C4, 1, 2, 3),      # mpy
-                     rr(0x20B, 1, 2, 3),      # shufb (RRR-shaped)
+                     rr(0x20B, 1, 2, 3),      # RRR-shaped, not shufb
                      0xFFFFFFFF,
-                     rr(0x05A, 1, 2, 3)):     # rotma, not yet
+                     rr(0x05D, 1, 2, 3)):     # rothm, not yet
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

@@ -195,8 +195,8 @@ class SpuIntTests(unittest.TestCase):
         self.assertEqual(decode(shli(1, 2, 63), BASE).ops["imm"], 63)
         self.assertEqual(decode(selb(1, 2, 3, 4), BASE).ops["rc"], 4)
         # Adjacent forms stay unknown, named by address and word:
-        # rotma (RR), shufb (RRR), and an all-ones word.
-        for word in (rr(0x05A, 1, 2, 3), rrr(0x0B, 1, 2, 3, 4),
+        # rothm (RR), mpya (RRR), and an all-ones word.
+        for word in (rr(0x05D, 1, 2, 3), rrr(0x0C, 1, 2, 3, 4),
                      0xFFFFFFFF):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
