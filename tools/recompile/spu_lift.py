@@ -591,6 +591,34 @@ def _emit(instr, targets, block=()):
                 "fnms": f"std::fma(-({a}), {b}, {c})"}[m]
         return _lanes(f"{rt}[lane] = std::bit_cast<std::uint32_t>("
                       f"{expr});")
+    if m in ("dfa", "dfs", "dfm", "dfma"):
+        # Two doubleword slots: word elements 0-1 and 2-3, the
+        # even element the high word. dfma also reads rt as the
+        # addend; every source is captured before either write,
+        # so aliasing is safe. The dfma multiplication is exact
+        # and rounded once, as documented. Host double; FPSCR
+        # exception flags are not modelled.
+        def slot(reg_no, index):
+            reg = _reg(reg_no)
+            return (f"std::bit_cast<double>("
+                    f"(static_cast<std::uint64_t>({reg}[{2 * index}])"
+                    f" << 32) | {reg}[{2 * index + 1}])")
+        lines = ["{"]
+        for index in range(2):
+            a, b = slot(ops["ra"], index), slot(ops["rb"], index)
+            expr = {"dfa": f"{a} + {b}", "dfs": f"{a} - {b}",
+                    "dfm": f"{a} * {b}",
+                    "dfma": f"std::fma({a}, {b}, "
+                            f"{slot(ops['rt'], index)})"}[m]
+            lines.append(f"  std::uint64_t d{index} = "
+                         f"std::bit_cast<std::uint64_t>({expr});")
+        for index in range(2):
+            lines.append(f"  {rt}[{2 * index}] = "
+                         f"static_cast<std::uint32_t>(d{index} >> 32);")
+            lines.append(f"  {rt}[{2 * index + 1}] = "
+                         f"static_cast<std::uint32_t>(d{index});")
+        lines.append("}")
+        return lines
     if m in ("fa", "fs", "fm"):
         # Host float arithmetic. SPU single precision has an
         # extended exponent range and flush behaviour that are

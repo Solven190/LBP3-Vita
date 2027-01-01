@@ -38,8 +38,7 @@ def _sign(value, bits):
     return value - (1 << bits) if value >> (bits - 1) else value
 
 
-# RR format: 11-bit opcode -> mnemonic. Double-precision
-# forms are not decoded yet.
+# RR format: 11-bit opcode -> mnemonic.
 _RR_FORM = {
     0x00D: "rdch",
     0x00F: "rchcnt",
@@ -116,6 +115,10 @@ _RR_FORM = {
     0x3CA: "fcmeq",
     0x2C2: "fcgt",
     0x2CA: "fcmgt",
+    0x2CC: "dfa",
+    0x2CD: "dfs",
+    0x2CE: "dfm",
+    0x35C: "dfma",
 }
 
 # Convert format: 10-bit opcode, then an I8 scale field. The

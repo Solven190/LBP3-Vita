@@ -189,8 +189,12 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `rotqmbi`/`rotqmbii` shifting right by the two's complement
   of the low three count bits) move the whole 128 bits the
   same way, immediates the documented u3/s3 values.
-  Double-precision forms
-  are not decoded yet and trap by name.
+  Double-precision arithmetic (`dfa`/`dfs`/`dfm` on the two
+  doubleword slots, word elements 0-1 and 2-3 with the even
+  element the high word, and `dfma` reading rt also as the
+  addend with the multiplication exact and rounded once) is
+  host double; FPSCR exception flags are not modelled, and the
+  double fused subtract/negate and compare forms trap by name.
   Count and sign-extend forms (`clz` per word, zero giving 32;
   `cntb` ones per byte; `xsbh` low byte of each halfword to
   16 bits, `xshw` low halfword of each word to 32 bits, `xswd`
