@@ -387,6 +387,19 @@ def _emit(instr, targets, block=()):
         lines.append(f"goto L_{target:x};" if target in targets
                      else f"s.pc = 0x{target:x}u; return;")
         return lines
+    if m in ("brz", "brnz", "brhz", "brhnz"):
+        # brz/brnz test word element 0 (the preferred slot);
+        # brhz/brhnz test halfword element 1, the low half of
+        # that word. The condition is read before either path
+        # runs, so overwriting the register on a path is safe.
+        target = ops["target"]
+        tested = (f"{rt}[0]" if m in ("brz", "brnz")
+                  else f"({rt}[0] & 0xFFFFu)")
+        cond = (f"{tested} == 0" if m in ("brz", "brhz")
+                else f"{tested} != 0")
+        jump = (f"goto L_{target:x};" if target in targets
+                else f"s.pc = 0x{target:x}u; return;")
+        return [f"if ({cond}) {{ {jump} }}"]
     if m in ("bi", "bisl"):
         # The target is read before the link write, so a bisl
         # whose link register is also the source still branches
@@ -421,7 +434,8 @@ def lift_block(words, base_address, function_name, standalone=True):
             instr = decode(word, base_address + 4 * i)
         except UnknownInstruction:
             continue
-        if instr.mnemonic in ("br", "bra", "brsl", "brasl") and \
+        if instr.mnemonic in ("br", "bra", "brsl", "brasl",
+                              "brz", "brnz", "brhz", "brhnz") and \
                 instr.ops["target"] in block:
             targets.add(instr.ops["target"])
         if instr.mnemonic in ("bi", "bisl"):

@@ -118,7 +118,10 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `fa`/`fs`/`fm`, quadword local-store `lqd`/`stqd` (effective
   address aligned down to 16 bytes, bounds checked for the whole
   quadword so a failed access changes nothing), and branches
-  (`br`/`bra`/`brsl`/`brasl`, `bi`/`bisl`, `lnop`). Registers are
+  (`br`/`bra`/`brsl`/`brasl`, conditional `brz`/`brnz` testing
+  word element 0 and `brhz`/`brhnz` testing halfword element 1,
+  `bi`/`bisl`, `lnop`; indirect conditional forms and `iret`
+  stay named unknowns). Registers are
   128-bit lane bits in `engine/spu/spu_state.hpp`, beside a bounded
   local store whose size the caller chooses (256 KB on hardware).
   An indirect branch to an address inside the lifted block resumes

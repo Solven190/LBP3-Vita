@@ -122,6 +122,19 @@ def discover_spu(segments, entry):
                 seeds.add(target)
                 chunks.add(fallthrough)
                 push_fallthrough()
+        elif mnemonic in ("brz", "brnz", "brhz", "brhnz"):
+            # Conditional direct branch: the target is a label
+            # chunk, never a seed, and the fallthrough stays
+            # reachable too. Neither path is guessed.
+            target = instr.ops["target"]
+            if target % 4 or segment_of(target) is None:
+                raise DiscoveryError(
+                    address, f"direct target 0x{target:08x} is "
+                             f"outside the image")
+            chunks.add(target)
+            stack.append(target)
+            chunks.add(fallthrough)
+            push_fallthrough()
         elif mnemonic == "bisl":
             # Indirect call: the target is a runtime value and is
             # not followed, but the resume site must dispatch.

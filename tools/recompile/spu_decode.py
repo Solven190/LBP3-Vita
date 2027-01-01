@@ -119,6 +119,10 @@ _RI10_FORM = {
 # signed word offsets from the branch address; il sign-extends
 # its immediate, ilhu/iohl take it unsigned.
 _RI16_FORM = {
+    0x040: "brz",
+    0x042: "brnz",
+    0x044: "brhz",
+    0x046: "brhnz",
     0x060: "bra",
     0x062: "brasl",
     0x064: "br",
@@ -177,7 +181,8 @@ def decode(word, address=0):
         if mnemonic in ("ilhu", "iohl"):
             return Instr(mnemonic, address, word,
                          {"rt": rt, "imm": (word >> 7) & 0xFFFF})
-        base = address if mnemonic in ("br", "brsl") else 0
+        base = address if mnemonic in (
+            "br", "brsl", "brz", "brnz", "brhz", "brhnz") else 0
         return Instr(mnemonic, address, word,
                      {"rt": rt, "target": (base + 4 * imm) & 0xFFFFFFFF})
 
