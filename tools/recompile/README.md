@@ -195,8 +195,15 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `dfnma` reading rt also as the addend with the multiplication
   exact and rounded once, the negate forms negating the rounded
   result except that a QNaN result has sign bit zero) is host
-  double; FPSCR exception flags are not modelled, and the
-  double compare forms trap by name.
+  double; FPSCR exception flags are not modelled. Double
+  compares (`dfceq`/`dfcgt` and magnitude `dfcmeq`/`dfcmgt`,
+  all-ones or zero per doubleword; two zeros equal and never
+  greater, NaN false) and converts (`frds` rounding each double
+  to single in the left word slot with the right zeroed, `fesd`
+  extending the left-slot single to double and ignoring the
+  right) are host double/float with round-to-nearest-even, the
+  FPSCR default; FPSCR rounding modes are not modelled and
+  denormal inputs are not forced to zero.
   Count and sign-extend forms (`clz` per word, zero giving 32;
   `cntb` ones per byte; `xsbh` low byte of each halfword to
   16 bits, `xshw` low halfword of each word to 32 bits, `xswd`

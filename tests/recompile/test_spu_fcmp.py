@@ -176,13 +176,9 @@ class SpuFloatCompareConvertTests(unittest.TestCase):
             ins = decode(word, BASE)
             self.assertEqual(ins.mnemonic, mnemonic)
             self.assertEqual(ins.ops, ops)
-        # Neighbours stay unknown, named by address and word: the
-        # double-precision compares beside the single ones and the
-        # frds/fesd convert encodings.
-        for word in (rr(0x3C3, 1, 2, 3), rr(0x2C3, 1, 2, 3),
-                     rr(0x3CB, 1, 2, 3), rr(0x2CB, 1, 2, 3),
-                     (0x1DC << 22) | (2 << 7) | 1,
-                     (0x1DD << 22) | (2 << 7) | 1):
+        # Neighbours stay unknown, named by address and word:
+        # dftsv and fscrwr beside the double converts.
+        for word in (rr(0x3BF, 1, 2, 0), rr(0x3BA, 1, 2, 0)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

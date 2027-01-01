@@ -631,6 +631,62 @@ def _emit(instr, targets, block=()):
                          f"static_cast<std::uint32_t>(d{index});")
         lines.append("}")
         return lines
+    if m in ("dfceq", "dfcmeq", "dfcgt", "dfcmgt",
+             "frds", "fesd"):
+        # Two doubleword slots, as with dfa. Compares produce
+        # all-ones or zero per doubleword; two zeros compare
+        # equal and never greater, NaN compares false, and the
+        # magnitude forms compare absolute values, as documented.
+        # frds rounds each double to single in the left word
+        # slot and zeroes the right; fesd extends the single in
+        # the left word slot and ignores the right. Host
+        # double/float with round-to-nearest-even, the FPSCR
+        # default; FPSCR rounding modes and exception flags are
+        # not modelled, and denormal inputs are not forced to
+        # zero. Sources are captured before either write, so
+        # aliasing is safe.
+        def slot(reg_no, index):
+            reg = _reg(reg_no)
+            return (f"std::bit_cast<double>("
+                    f"(static_cast<std::uint64_t>({reg}[{2 * index}])"
+                    f" << 32) | {reg}[{2 * index + 1}])")
+        lines = ["{"]
+        for index in range(2):
+            if m in ("dfceq", "dfcmeq", "dfcgt", "dfcmgt"):
+                a = slot(ops["ra"], index)
+                b = slot(ops["rb"], index)
+                if m in ("dfcmeq", "dfcmgt"):
+                    a, b = f"std::fabs({a})", f"std::fabs({b})"
+                oper = "==" if m in ("dfceq", "dfcmeq") else ">"
+                lines.append(
+                    f"  std::uint32_t d{index} = ({a} {oper} {b}) "
+                    f"? 0xFFFFFFFFu : 0u;")
+            elif m == "frds":
+                lines.append(
+                    f"  std::uint32_t d{index} = "
+                    f"std::bit_cast<std::uint32_t>(static_cast<float>("
+                    f"{slot(ops['ra'], index)}));")
+            else:
+                src = _reg(ops["ra"])
+                lines.append(
+                    f"  std::uint64_t d{index} = "
+                    f"std::bit_cast<std::uint64_t>(static_cast<double>("
+                    f"std::bit_cast<float>({src}[{2 * index}])));")
+        for index in range(2):
+            if m == "fesd":
+                lines.append(f"  {rt}[{2 * index}] = "
+                             f"static_cast<std::uint32_t>"
+                             f"(d{index} >> 32);")
+                lines.append(f"  {rt}[{2 * index + 1}] = "
+                             f"static_cast<std::uint32_t>(d{index});")
+            elif m == "frds":
+                lines.append(f"  {rt}[{2 * index}] = d{index};")
+                lines.append(f"  {rt}[{2 * index + 1}] = 0;")
+            else:
+                lines.append(f"  {rt}[{2 * index}] = d{index};")
+                lines.append(f"  {rt}[{2 * index + 1}] = d{index};")
+        lines.append("}")
+        return lines
     if m in ("fa", "fs", "fm"):
         # Host float arithmetic. SPU single precision has an
         # extended exponent range and flush behaviour that are
