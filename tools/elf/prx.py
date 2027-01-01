@@ -166,8 +166,11 @@ def _parse_libstub(data, phdrs, start, end, errors):
                 offset + LIBSTUB_MIN_SIZE > end:
             errors.append(f"libstub entry {index} truncated at offset {offset}")
             break
-        size, version, attribute, nfunc, nvar, ntls = struct.unpack_from(
-            ">HHHHHH", data, offset)
+        # Documented libstub layout: one-byte size, one reserved byte,
+        # then version, attribute and the three counts as u16 each.
+        size = data[offset]
+        version, attribute, nfunc, nvar, ntls = struct.unpack_from(
+            ">HHHHH", data, offset + 2)
         libname, func_nid, func_entry, var_nid, var_entry, tls_nid, \
             tls_entry = struct.unpack_from(">IIIIIII", data, offset + 16)
         if size < LIBSTUB_MIN_SIZE:

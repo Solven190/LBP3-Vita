@@ -54,7 +54,8 @@ def build(e_type=0xFFA4, proc_param=False):
     struct.pack_into(">III", data, 0x320, 0x11111111, 0x22222222, 0x33333333)
     struct.pack_into(">III", data, 0x340, BASE + 0x10, BASE + 0x20, BASE + 0x30)
     # Import library entry at 0x280: 2 functions, 1 variable, 1 TLS.
-    struct.pack_into(">HHHHHH", data, 0x280, 0x2C, 1, 0, 2, 1, 1)
+    data[0x280] = 0x2C
+    struct.pack_into(">HHHHH", data, 0x282, 1, 0, 2, 1, 1)
     struct.pack_into(">IIIIIII", data, 0x290,
                      BASE + 0x360, BASE + 0x380, BASE + 0x390,
                      BASE + 0x3A0, BASE + 0x3B0, BASE + 0x3C0, BASE + 0x3D0)
@@ -139,7 +140,7 @@ class PrxTests(unittest.TestCase):
 
     def test_libstub_size_past_table_named(self):
         data = build()
-        struct.pack_into(">H", data, 0x280, 0x40)
+        data[0x280] = 0x40
         report = elf.analyze(bytes(data))
         self.assertTrue(any("runs past table end" in e
                             for e in report["errors"]))

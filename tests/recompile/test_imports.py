@@ -205,7 +205,8 @@ def build_elf(import_entry=0x80):
     for i, word in enumerate(words):
         struct.pack_into(">I", data, 0x1000 + 4 * i, word)
     # Libstub entry at vaddr 0x200: one function import.
-    struct.pack_into(">HHHHHH", data, 0x1200, 0x2C, 1, 0, 1, 0, 0)
+    data[0x1200] = 0x2C
+    struct.pack_into(">HHHHH", data, 0x1202, 1, 0, 1, 0, 0)
     struct.pack_into(">IIIIIII", data, 0x1210,
                      0x240, 0x260, 0x280, 0, 0, 0, 0)
     data[0x1240:0x1240 + 14] = b"cellSynthetic\x00"
