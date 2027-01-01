@@ -1,0 +1,180 @@
+"""PowerPC64 (Cell PPU) instruction decoder, big-endian words.
+
+Written from scratch from the public PowerPC instruction formats.
+Table-driven so the supported set grows by adding rows, not branches.
+An unknown encoding raises UnknownInstruction naming its address and
+word; nothing is guessed.
+"""
+from dataclasses import dataclass, field
+
+
+class UnknownInstruction(Exception):
+    def __init__(self, address, word):
+        self.address = address
+        self.word = word
+        super().__init__(
+            f"unknown PPU instruction 0x{word:08x} at 0x{address:08x}")
+
+
+@dataclass
+class Instr:
+    mnemonic: str
+    address: int
+    word: int
+    ops: dict = field(default_factory=dict)
+
+    def text(self):
+        parts = [self.mnemonic]
+        for key in ("rt", "ra", "rb", "bf", "bo", "bi", "si", "ui",
+                    "d", "ds", "li", "spr"):
+            if key in self.ops:
+                parts.append(f"{key}={self.ops[key]}")
+        return " ".join(parts)
+
+
+def _fields(word):
+    return {
+        "op": word >> 26,
+        "rt": (word >> 21) & 31,
+        "ra": (word >> 16) & 31,
+        "rb": (word >> 11) & 31,
+        "xo": (word >> 1) & 1023,
+        "rc": word & 1,
+        "si": _sign(word & 0xFFFF, 16),
+        "ui": word & 0xFFFF,
+        "ds": _sign(word & 0xFFFC, 16),
+        "bf": (word >> 23) & 7,
+        "bo": (word >> 21) & 31,
+        "bi": (word >> 16) & 31,
+        "aa": (word >> 1) & 1,
+        "lk": word & 1,
+    }
+
+
+def _sign(value, bits):
+    return value - (1 << bits) if value >> (bits - 1) else value
+
+
+# D-form: opcode -> (mnemonic, operand keys). si is signed, ui unsigned.
+_D_FORM = {
+    7: ("mulli", ("rt", "ra", "si")),
+    10: ("cmpli", ("bf", "ra", "ui")),
+    11: ("cmpi", ("bf", "ra", "si")),
+    14: ("addi", ("rt", "ra", "si")),
+    15: ("addis", ("rt", "ra", "si")),
+    24: ("ori", ("rt", "ra", "ui")),
+    25: ("oris", ("rt", "ra", "ui")),
+    26: ("xori", ("rt", "ra", "ui")),
+    27: ("xoris", ("rt", "ra", "ui")),
+    28: ("andi.", ("rt", "ra", "ui")),
+    29: ("andis.", ("rt", "ra", "ui")),
+    32: ("lwz", ("rt", "d", "ra")),
+    34: ("lbz", ("rt", "d", "ra")),
+    36: ("stw", ("rt", "d", "ra")),
+    38: ("stb", ("rt", "d", "ra")),
+    40: ("lhz", ("rt", "d", "ra")),
+    44: ("sth", ("rt", "d", "ra")),
+}
+
+# DS-form: opcode -> mnemonic, displacement is ds.
+_DS_FORM = {58: "ld", 62: "std"}
+
+# X-form under opcode 31: xo -> (mnemonic, operand keys, has_rc).
+_X_FORM = {
+    0: ("cmp", ("bf", "ra", "rb"), False),
+    23: ("lwzx", ("rt", "ra", "rb"), False),
+    24: ("slw", ("rt", "ra", "rb"), True),
+    28: ("and", ("rt", "ra", "rb"), True),
+    32: ("cmpl", ("bf", "ra", "rb"), False),
+    40: ("subf", ("rt", "ra", "rb"), True),
+    87: ("lbzx", ("rt", "ra", "rb"), False),
+    124: ("nor", ("rt", "ra", "rb"), True),
+    151: ("stwx", ("rt", "ra", "rb"), False),
+    215: ("stbx", ("rt", "ra", "rb"), False),
+    235: ("mullw", ("rt", "ra", "rb"), True),
+    266: ("add", ("rt", "ra", "rb"), True),
+    316: ("xor", ("rt", "ra", "rb"), True),
+    444: ("or", ("rt", "ra", "rb"), True),
+    476: ("nand", ("rt", "ra", "rb"), True),
+    536: ("srw", ("rt", "ra", "rb"), True),
+    792: ("sraw", ("rt", "ra", "rb"), True),
+}
+
+# XL-form under opcode 19: xo -> mnemonic (bo, bi operands).
+_XL_FORM = {16: "bclr", 528: "bcctr"}
+
+_SPR_NAMES = {8: "lr", 9: "ctr"}
+
+
+def decode(word, address=0):
+    f = _fields(word)
+    op = f["op"]
+
+    if op in _D_FORM:
+        mnemonic, keys = _D_FORM[op]
+        ops = {}
+        for key in keys:
+            ops[key] = f["si"] if key == "d" else f[key]
+        # ori/oris/xori/xoris name the destination ra in the encoding;
+        # normalize so rt is always the written register.
+        if mnemonic in ("ori", "oris", "xori", "xoris", "andi.", "andis."):
+            ops["rt"], ops["ra"] = f["ra"], f["rt"]
+        if mnemonic in ("cmpi", "cmpli"):
+            ops["l"] = (word >> 21) & 1
+        if mnemonic == "ori" and word == 0x60000000:
+            mnemonic = "nop"
+        return Instr(mnemonic, address, word, ops)
+
+    if op in _DS_FORM:
+        if word & 3:
+            raise UnknownInstruction(address, word)
+        return Instr(_DS_FORM[op], address, word,
+                     {"rt": f["rt"], "ds": f["ds"], "ra": f["ra"]})
+
+    if op == 18:  # b / bl
+        li = _sign(word & 0x03FFFFFC, 26)
+        target = li if f["aa"] else address + li
+        return Instr("bl" if f["lk"] else "b", address, word,
+                     {"li": target, "aa": f["aa"], "lk": f["lk"]})
+
+    if op == 16:  # bc
+        bd = _sign(word & 0xFFFC, 16)
+        target = bd if f["aa"] else address + bd
+        return Instr("bc", address, word,
+                     {"bo": f["bo"], "bi": f["bi"], "li": target,
+                      "aa": f["aa"], "lk": f["lk"]})
+
+    if op == 19 and f["xo"] in _XL_FORM:
+        mnemonic = _XL_FORM[f["xo"]]
+        if mnemonic == "bclr" and f["bo"] == 20 and not f["lk"]:
+            mnemonic = "blr"
+        return Instr(mnemonic, address, word,
+                     {"bo": f["bo"], "bi": f["bi"], "lk": f["lk"]})
+
+    if op == 31:
+        xo = f["xo"]
+        if xo in (339, 467):  # mfspr / mtspr, spr field is split
+            spr = ((word >> 11) & 31) * 32 + ((word >> 16) & 31)
+            if spr not in _SPR_NAMES:
+                raise UnknownInstruction(address, word)
+            name = ("mf" if xo == 339 else "mt") + _SPR_NAMES[spr]
+            return Instr(name, address, word, {"rt": f["rt"], "spr": spr})
+        if xo in _X_FORM:
+            mnemonic, keys, has_rc = _X_FORM[xo]
+            if f["rc"] and not has_rc:
+                raise UnknownInstruction(address, word)
+            ops = {key: f[key] for key in keys}
+            if mnemonic in ("cmp", "cmpl"):
+                ops["l"] = (word >> 21) & 1
+            if has_rc and f["rc"]:
+                ops["rc"] = 1
+                mnemonic += "."
+            return Instr(mnemonic, address, word, ops)
+
+    raise UnknownInstruction(address, word)
+
+
+def decode_block(words, base_address):
+    """Decode a run of words; the first unknown stops with its address."""
+    return [decode(word, base_address + 4 * i)
+            for i, word in enumerate(words)]
