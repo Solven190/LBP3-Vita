@@ -1,0 +1,30 @@
+# Game data must never be committed
+*.iso
+*.pkg
+*.vpk
+*.rif
+work.bin
+EBOOT.BIN
+EBOOT.ELF
+game/
+game-data/
+converted/
+data-packs/
+ux0/
+
+# Build output
+build/
+out/
+target/
+*.o
+*.a
+*.elf
+*.self
+*.velf
+
+# Local tools and caches
+.vitasdk/
+vita3k/
+__pycache__/
+*.pyc
+.cache/
