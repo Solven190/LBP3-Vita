@@ -46,6 +46,17 @@ for ps3recomp (MIT, study only, no code copied) is in
   direct labels, call resume sites) dispatches, so returns and
   indirect branches to known entries work. An address with no
   chunk traps by name (`unknown_pc`), as does the step limit.
+- `service_stubs.py` — generates C++ stubs from PRX import tables
+  (`tools/elf/prx.py`). Each distinct library/NID pair gets one stub
+  keyed `library:0xNNNNNNNN`, bound to every distinct guest entry
+  that imports it; duplicate imports are recorded, not redefined.
+  A stub asks the runtime kernel for that exact key, so a registered
+  implementation passes through and a missing service is refused by
+  library, NID and reason, returns -1 in r3, and resumes at lr. No
+  service name is invented from a NID. Variable and TLS imports are
+  recorded as unsupported, never faked as callable services, and a
+  malformed table yields named errors and no source. The manifest
+  types live in `engine/services/service_stubs.hpp`.
 - `pipeline.py` — the end-to-end path from ELF bytes to lifted
   C++: load segments and apply relocations (`tools/elf`), discover
   functions from the entry point, then lift with the dispatcher.
