@@ -146,7 +146,11 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   `ceqbi`/`cgtbi`/`clgtbi` against the low eight bits of the
   signed 10-bit immediate) work on the four independent bytes
   of each lane; there is no byte add/subtract in the SPU
-  instruction set. The logical compares (`clgt`, `clgti`,
+  instruction set. Byte arithmetic (`avgb` averaging each byte
+  pair as `(ra + rb + 1) >> 1`, `absdb` the unsigned absolute
+  byte difference, `sumb` summing the four bytes of each word
+  into halfwords, rb sum left and ra sum right) completes the
+  byte group. The logical compares (`clgt`, `clgti`,
   `clgth`, `clgthi`) treat word and halfword elements as
   unsigned, immediates sign-extended first. Byte logic
   immediates (`andbi`/`orbi`/`xorbi`, low eight bits in every

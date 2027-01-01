@@ -364,6 +364,34 @@ def _emit(instr, targets, block=()):
                         f">> 24)")
             parts.append(f"(({cond}) ? 0xFFu : 0u) << {shift}")
         return _lanes(f"{rt}[lane] = " + " | ".join(parts) + ";")
+    if m in ("avgb", "absdb", "sumb"):
+        # Byte arithmetic, operands unsigned. avgb averages
+        # each byte pair as (ra + rb + 1) >> 1 with no loss
+        # of precision; absdb is the absolute byte difference;
+        # sumb sums the four bytes of each word into
+        # halfwords, the rb sum in the left halfword and the
+        # ra sum in the right. Each lane reads only its own
+        # sources before writing, so aliasing is safe.
+        a = f"{_reg(ops['ra'])}[lane]"
+        b = f"{_reg(ops['rb'])}[lane]"
+        if m == "sumb":
+            def byte_sum(x):
+                return " + ".join(
+                    f"(({x} >> {shift}) & 0xFFu)"
+                    for shift in (24, 16, 8, 0))
+            expr = f"(({byte_sum(b)}) << 16) | ({byte_sum(a)})"
+        else:
+            parts = []
+            for shift in (24, 16, 8, 0):
+                x = f"(({a} >> {shift}) & 0xFFu)"
+                y = f"(({b} >> {shift}) & 0xFFu)"
+                if m == "avgb":
+                    part = f"(({x} + {y} + 1u) >> 1)"
+                else:
+                    part = f"({x} > {y} ? {x} - {y} : {y} - {x})"
+                parts.append(f"({part} << {shift})")
+            expr = " | ".join(parts)
+        return _lanes(f"{rt}[lane] = {expr};")
     if m in ("ah", "sfh", "ahi", "sfhi",
              "ceqh", "cgth", "ceqhi", "cgthi",
              "clgth", "clgthi"):
