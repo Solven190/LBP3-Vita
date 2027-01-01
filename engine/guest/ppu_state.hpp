@@ -22,11 +22,18 @@ struct PpuState {
     bool trapped = false;
     std::uint64_t trap_address = 0;
     std::uint32_t trap_word = 0;
+    const char* trap_reason = "";
 
     void trap(std::uint64_t address, std::uint32_t word) {
+        trap_named(address, word, "instruction");
+    }
+
+    void trap_named(std::uint64_t address, std::uint32_t word,
+                    const char* reason) {
         trapped = true;
         trap_address = address;
         trap_word = word;
+        trap_reason = reason;
         pc = address;
     }
 
