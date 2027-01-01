@@ -7,9 +7,17 @@ for ps3recomp (MIT, study only, no code copied) is in
 
 - `ppu_decode.py` — table-driven decoder for a documented core set:
   arithmetic, logic, compares, loads and stores, branches, LR/CTR
-  moves, and `rlwinm` in all its rotate/mask forms (the record form
-  sets CR0 from the 32-bit result). The neighbouring rotate forms
-  (`rlwimi`, `rlwnm`, `rld*`) are not decoded yet. An unknown
+  moves, `rlwinm` in all its rotate/mask forms (the record form
+  sets CR0 from the 32-bit result), and a floating-point core:
+  `lfs`/`lfd`/`stfs`/`stfd`, single and double add/subtract/
+  multiply/divide, `fcmpu`/`fcmpo` (a NaN sets the unordered
+  condition value), `frsp`, `fmr`/`fneg`/`fabs`, and the integer
+  conversions `fctiw`/`fctiwz`/`fctid`/`fctidz`/`fcfid` with
+  documented saturation. The neighbouring rotate forms
+  (`rlwimi`, `rlwnm`, `rld*`), floating-point update forms, fused
+  multiply-add and FPSCR moves are not decoded yet; the
+  floating-point record form traps by name (`fpscr_record`)
+  because CR1 comes from FPSCR, which is not modelled yet. An unknown
   encoding raises `UnknownInstruction` naming its address and word;
   nothing is guessed.
 - `ppu_lift.py` — generates one readable C++ function per block,
@@ -74,6 +82,7 @@ for ps3recomp (MIT, study only, no code copied) is in
   runs the dispatcher against it. The command line form writes
   the generated source only on success.
 
-Not yet: floating point, AltiVec/VMX, SPRs beyond LR/CTR, XER and
-overflow forms, and load/store update and string forms. Each
-arrives with its own tests, driven by what real code actually uses.
+Not yet: AltiVec/VMX, SPRs beyond LR/CTR, XER and overflow forms,
+FPSCR exception bits and rounding-mode control, and load/store
+update and string forms. Each arrives with its own tests, driven
+by what real code actually uses.

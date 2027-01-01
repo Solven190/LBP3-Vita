@@ -33,8 +33,9 @@ def _branch_condition(bo, bi):
     if bo & 16:
         cond_ok = "true"
     else:
-        bit = {0: f"(s.cr[{bi // 4}] < 0)", 1: f"(s.cr[{bi // 4}] > 0)",
-               2: f"(s.cr[{bi // 4}] == 0)", 3: "false"}[bi % 4]
+        bit = {0: f"(s.cr[{bi // 4}] < 0)", 1: f"(s.cr[{bi // 4}] == 1)",
+               2: f"(s.cr[{bi // 4}] == 0)",
+               3: f"(s.cr[{bi // 4}] == 2)"}[bi % 4]
         cond_ok = bit if bo & 8 else f"!{bit}"
     return lines, f"({ctr_ok} && {cond_ok})"
 
@@ -110,6 +111,65 @@ def _emit(instr, targets):
         b = _gpr(ops["rb"]) if wide else \
             f"static_cast<std::uint32_t>({_gpr(ops['rb'])})"
         return [f"s.set_cr_unsigned({bf}, {a}, {b});"]
+
+    if m in ("lfs", "lfd", "stfs", "stfd"):
+        size = 4 if m in ("lfs", "stfs") else 8
+        ea = _ea(ops)
+        frt = f"s.fpr[{ops['frt']}]"
+        if m == "lfs":
+            return [f"{{ auto v = guest_load(memory, {ea}, {size});",
+                    f"  if (!v) {{ s.trap(0x{instr.address:x}, "
+                    f"0x{instr.word:08x}); return; }}",
+                    f"  {frt} = static_cast<double>(std::bit_cast<float>("
+                    f"static_cast<std::uint32_t>(*v))); }}"]
+        if m == "lfd":
+            return [f"{{ auto v = guest_load(memory, {ea}, {size});",
+                    f"  if (!v) {{ s.trap(0x{instr.address:x}, "
+                    f"0x{instr.word:08x}); return; }}",
+                    f"  {frt} = std::bit_cast<double>(*v); }}"]
+        value = (f"std::bit_cast<std::uint32_t>(static_cast<float>({frt}))"
+                 if m == "stfs" else f"std::bit_cast<std::uint64_t>({frt})")
+        return [f"if (!guest_store(memory, {ea}, {value}, {size})) {{",
+                f"    s.trap(0x{instr.address:x}, 0x{instr.word:08x}); "
+                f"return; }}"]
+
+    if m in ("fadd", "fsub", "fdiv", "fmul",
+             "fadds", "fsubs", "fdivs", "fmuls", "frsp", "fmr",
+             "fneg", "fabs", "fctiw", "fctiwz", "fctid", "fctidz",
+             "fcfid"):
+        if record:
+            # The record form sets CR1 from FPSCR, not modelled yet.
+            return [f"s.trap_named(0x{instr.address:x}, "
+                    f"0x{instr.word:08x}, \"fpscr_record\");",
+                    "return;"]
+        frt = f"s.fpr[{ops['frt']}]"
+        if m in ("frsp", "fmr", "fneg", "fabs"):
+            src = f"s.fpr[{ops['frb']}]"
+            expr = {"frsp": f"static_cast<double>(static_cast<float>({src}))",
+                    "fmr": src, "fneg": f"-({src})",
+                    "fabs": f"std::fabs({src})"}[m]
+            return [f"{frt} = {expr};"]
+        if m in ("fctiw", "fctiwz", "fctid", "fctidz"):
+            wide = "true" if m in ("fctid", "fctidz") else "false"
+            trunc = "true" if m.endswith("z") else "false"
+            return [f"{frt} = fp_convert_to_int(s.fpr[{ops['frb']}], "
+                    f"{wide}, {trunc});"]
+        if m == "fcfid":
+            return [f"{frt} = fp_convert_from_int(s.fpr[{ops['frb']}]);"]
+        single = m.endswith("s")
+        a = f"s.fpr[{ops['fra']}]"
+        b = f"s.fpr[{ops['frc'] if m.startswith('fmul') else ops['frb']}]"
+        oper = {"fadd": "+", "fsub": "-", "fmul": "*", "fdiv": "/"}[
+            m.rstrip("s")]
+        if single:
+            return [f"{frt} = static_cast<double>("
+                    f"static_cast<float>({a}) {oper} "
+                    f"static_cast<float>({b}));"]
+        return [f"{frt} = {a} {oper} {b};"]
+
+    if m in ("fcmpu", "fcmpo"):
+        return [f"s.set_cr_float({ops['bf']}, s.fpr[{ops['fra']}], "
+                f"s.fpr[{ops['frb']}]);"]
 
     loads = {"lbz": 1, "lhz": 2, "lwz": 4, "ld": 8}
     stores = {"stb": 1, "sth": 2, "stw": 4, "std": 8}

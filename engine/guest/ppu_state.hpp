@@ -1,6 +1,9 @@
 #pragma once
 
+#include <bit>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 #include "guest/guest_memory.hpp"
@@ -11,7 +14,11 @@ namespace lbp3 {
 // globals, so a lifted function is testable on its own.
 struct PpuState {
     std::uint64_t gpr[32] = {};
-    // Condition register fields: -1 less, 0 equal, 1 greater.
+    // Floating-point registers hold doubles; single-precision
+    // results are stored rounded to float, then widened exactly.
+    double fpr[32] = {};
+    // Condition register fields: -1 less, 0 equal, 1 greater,
+    // 2 unordered (floating-point compare with a NaN).
     int cr[8] = {};
     std::uint64_t lr = 0;
     std::uint64_t ctr = 0;
@@ -42,6 +49,10 @@ struct PpuState {
     }
     void set_cr_unsigned(int field, std::uint64_t a, std::uint64_t b) {
         cr[field] = (a < b) ? -1 : (a > b) ? 1 : 0;
+    }
+    void set_cr_float(int field, double a, double b) {
+        cr[field] = (std::isnan(a) || std::isnan(b)) ? 2
+                    : (a < b) ? -1 : (a > b) ? 1 : 0;
     }
     // Record form: CR0 from a 64-bit result against zero.
     void record(std::uint64_t value) {
@@ -84,6 +95,38 @@ inline bool guest_store(GuestMemory& memory, std::uint64_t address,
         value >>= 8;
     }
     return true;
+}
+
+// Floating-point conversions for lifted code. Overflow saturates
+// and a NaN converts to the most negative value, as documented.
+// The non-z forms round to nearest even; FPSCR rounding-mode
+// control is not modelled yet. The 32-bit result is sign-extended
+// into the register.
+inline double fp_convert_to_int(double value, bool wide, bool trunc) {
+    const std::int64_t lo = wide
+        ? std::numeric_limits<std::int64_t>::min() : -2147483648LL;
+    const std::int64_t hi = wide
+        ? std::numeric_limits<std::int64_t>::max() : 2147483647LL;
+    if (std::isnan(value)) {
+        return std::bit_cast<double>(static_cast<std::uint64_t>(lo));
+    }
+    const double rounded = trunc ? std::trunc(value)
+                                 : std::nearbyint(value);
+    std::int64_t result;
+    if (rounded <= static_cast<double>(lo)) {
+        result = lo;
+    } else if (rounded >= 9223372036854775808.0 ||
+               (!wide && rounded > static_cast<double>(hi))) {
+        result = hi;
+    } else {
+        result = static_cast<std::int64_t>(rounded);
+    }
+    return std::bit_cast<double>(static_cast<std::uint64_t>(result));
+}
+
+inline double fp_convert_from_int(double value) {
+    return static_cast<double>(
+        std::bit_cast<std::int64_t>(value));
 }
 
 } // namespace lbp3

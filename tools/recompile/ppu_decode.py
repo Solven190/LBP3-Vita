@@ -25,7 +25,8 @@ class Instr:
 
     def text(self):
         parts = [self.mnemonic]
-        for key in ("rt", "ra", "rb", "bf", "bo", "bi", "si", "ui",
+        for key in ("rt", "ra", "rb", "frt", "fra", "frb", "frc",
+                    "bf", "bo", "bi", "si", "ui",
                     "d", "ds", "li", "spr", "sh", "mb", "me"):
             if key in self.ops:
                 parts.append(f"{key}={self.ops[key]}")
@@ -74,6 +75,24 @@ _D_FORM = {
     38: ("stb", ("rt", "d", "ra")),
     40: ("lhz", ("rt", "d", "ra")),
     44: ("sth", ("rt", "d", "ra")),
+}
+
+# Floating-point D-form: opcode -> mnemonic. The rt field names the
+# floating-point register. The update forms (49, 51, 53, 55) are not
+# decoded yet and stay unknown below.
+_FP_D_FORM = {48: "lfs", 50: "lfd", 52: "stfs", 54: "stfd"}
+
+# Floating-point A-form under opcodes 59 (single) and 63 (double):
+# 5-bit xo -> mnemonic base. Fused multiply-add forms are not decoded
+# yet and stay unknown below.
+_FP_A_FORM = {18: "fdiv", 20: "fsub", 21: "fadd", 25: "fmul"}
+
+# Floating-point X-form under opcode 63: 10-bit xo -> mnemonic.
+# FPSCR moves (mffs, mtfsf, mtfsb*) are not decoded yet.
+_FP_X_FORM = {
+    0: "fcmpu", 12: "frsp", 14: "fctiw", 15: "fctiwz", 32: "fcmpo",
+    40: "fneg", 72: "fmr", 264: "fabs",
+    814: "fctid", 815: "fctidz", 846: "fcfid",
 }
 
 # DS-form: opcode -> mnemonic, displacement is ds.
@@ -135,6 +154,46 @@ def decode(word, address=0):
                      {"rt": f["ra"], "ra": f["rt"],
                       "sh": f["rb"], "mb": (word >> 6) & 31,
                       "me": (word >> 1) & 31})
+
+    if op in _FP_D_FORM:
+        return Instr(_FP_D_FORM[op], address, word,
+                     {"frt": f["rt"], "d": f["si"], "ra": f["ra"]})
+
+    if op in (59, 63):
+        xo5 = (word >> 1) & 31
+        if xo5 in _FP_A_FORM:
+            mnemonic = _FP_A_FORM[xo5] + ("s" if op == 59 else "")
+            # fmul reads frc and its frb field is encoded zero; the
+            # other forms read frb and their frc field is encoded zero.
+            if mnemonic.startswith("fmul"):
+                if f["rb"]:
+                    raise UnknownInstruction(address, word)
+                ops = {"frt": f["rt"], "fra": f["ra"],
+                       "frc": (word >> 6) & 31}
+            else:
+                if (word >> 6) & 31:
+                    raise UnknownInstruction(address, word)
+                ops = {"frt": f["rt"], "fra": f["ra"], "frb": f["rb"]}
+            if f["rc"]:
+                ops["rc"] = 1
+                mnemonic += "."
+            return Instr(mnemonic, address, word, ops)
+        if op == 63 and f["xo"] in _FP_X_FORM:
+            mnemonic = _FP_X_FORM[f["xo"]]
+            if mnemonic in ("fcmpu", "fcmpo"):
+                if f["rc"]:
+                    raise UnknownInstruction(address, word)
+                return Instr(mnemonic, address, word,
+                             {"bf": f["bf"], "fra": f["ra"],
+                              "frb": f["rb"]})
+            # The remaining forms read frb only; fra is encoded zero.
+            if f["ra"]:
+                raise UnknownInstruction(address, word)
+            ops = {"frt": f["rt"], "frb": f["rb"]}
+            if f["rc"]:
+                ops["rc"] = 1
+                mnemonic += "."
+            return Instr(mnemonic, address, word, ops)
 
     if op in _DS_FORM:
         if word & 3:
