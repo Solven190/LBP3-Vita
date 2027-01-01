@@ -110,6 +110,22 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   flush behaviour); lifted float arithmetic is host float for now
   and exact Cell results are not claimed.
 
+- `spu_image.py` — extracts embedded SPU images from a PPU
+  executable. The documented shape only: an ELF32 big-endian
+  ET_EXEC/ET_DYN image with e_machine EM_SPU (23) inside a
+  PT_LOAD segment or SHT_PROGBITS section. Each candidate is
+  validated whole (ranges inside its containing range, segment
+  memory inside the 256 KB local store or a caller-chosen
+  bound, no overlapping load segments, entry inside an
+  executable segment); a truncated, oversized or unsupported
+  candidate is a named error and no image is returned at all.
+  The same image found in a segment and a section is reported
+  once with both sources. `local_store_image` loads the image
+  into a bounded local store with a zero memsz tail, and
+  `lift_image` lifts its executable segment from the entry
+  point through `spu_lift.py`. Raw SPURS job modules are not
+  ELFs and are not recognised here.
+
 Not yet: the rest of VMX and SPU, SPRs beyond LR/CTR, XER and
 overflow forms, FPSCR and VSCR exception bits and rounding-mode
 control, load/store update and string forms, and SPU DMA/channels.
