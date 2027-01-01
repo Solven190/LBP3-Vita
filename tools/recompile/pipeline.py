@@ -64,7 +64,8 @@ def _rebase_imports(imports, segments):
 def run_pipeline(data, capacity, base=None):
     """Return a result dict; source is C++ text only on success."""
     result = {"stage": "load", "errors": [], "base": base,
-              "entry": None, "applied": 0, "image": None,
+              "entry": None, "toc": None, "entry_descriptor": False,
+              "applied": 0, "image": None,
               "functions": [], "chunks": [], "source": None,
               "imports": [], "unsupported_imports": [],
               "dispatch_needs_kernel": False}
@@ -81,6 +82,48 @@ def run_pipeline(data, capacity, base=None):
         return result
     result["base"] = loaded["base"]
     result["entry"] = loaded["entry"]
+    # PPC64 ELFv1 entry may point at a function descriptor (OPD)
+    # in data: {code, toc, env}. Resolve it generally: entry in a
+    # non-executable segment whose first qword lands in an
+    # executable segment and whose TOC lands in the image. The
+    # caller loads toc into r2 before dispatch.
+    segments = loaded["segments"]
+    def segment_of(addr):
+        for segment in segments:
+            start = segment["load_addr"]
+            if start <= addr < start + segment["memsz"]:
+                return segment
+        return None
+    def rebase(vaddr):
+        for segment in segments:
+            start = segment["vaddr"]
+            if start <= vaddr < start + segment["memsz"]:
+                return segment["load_addr"] + vaddr - start
+        return None
+    entry_segment = segment_of(loaded["entry"])
+    if entry_segment is not None and "x" not in entry_segment["flags"]:
+        offset = loaded["entry"] - loaded["base"]
+        image = loaded["image"]
+        if offset + 12 > len(image):
+            result["errors"] = [
+                f"entry descriptor at {loaded['entry']:#x} runs "
+                "past the loaded image"]
+            return result
+        # PS3 descriptors hold 32-bit code/toc/env words.
+        code_vaddr, toc_vaddr = struct.unpack_from(">II", image, offset)
+        code = rebase(code_vaddr)
+        toc = rebase(toc_vaddr)
+        code_segment = segment_of(code) if code is not None else None
+        if code is None or code_segment is None \
+                or "x" not in code_segment["flags"] or toc is None:
+            result["errors"] = [
+                f"entry descriptor at {loaded['entry']:#x} does not "
+                f"name executable code and a TOC in the image "
+                f"(code={code_vaddr:#x} toc={toc_vaddr:#x})"]
+            return result
+        result["entry"] = code
+        result["toc"] = toc
+        result["entry_descriptor"] = True
     result["applied"] = loaded["applied"]
     result["image"] = loaded["image"]
 
@@ -109,7 +152,7 @@ def run_pipeline(data, capacity, base=None):
     words = list(struct.unpack(f">{len(padded) // 4}I", padded))
     try:
         program = discover_functions(
-            words, loaded["base"], [loaded["entry"]],
+            words, loaded["base"], [result["entry"]],
             external_entries=[b["entry"]
                               for b in result["imports"]])
     except DiscoveryError as error:
@@ -121,7 +164,7 @@ def run_pipeline(data, capacity, base=None):
     result["stage"] = "lift"
     try:
         result["source"] = lift_program(words, loaded["base"],
-                                        [loaded["entry"]],
+                                        [result["entry"]],
                                         program=program,
                                         imports=stubs)
     except (DiscoveryError, ValueError) as error:
@@ -165,7 +208,8 @@ def main(argv=None):
         return 1
     with open(positional[1], "w") as f:
         f.write(result["source"])
-    print(f"entry={result['entry']:#x} base={result['base']:#x} "
+    toc = f" toc={result['toc']:#x}" if result["toc"] is not None else ""
+    print(f"entry={result['entry']:#x}{toc} base={result['base']:#x} "
           f"relocations={result['applied']} "
           f"functions={len(result['functions'])} "
           f"chunks={len(result['chunks'])} "

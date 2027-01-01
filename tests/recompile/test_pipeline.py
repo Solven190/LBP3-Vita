@@ -149,6 +149,29 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(gpr["gpr7"], 37)
         self.assertIn("pc=0 lr=0 trapped=0", tail)
 
+    def test_opd_entry_descriptor_resolves_code_and_toc(self):
+        # PPC64 ELFv1 entry points at a descriptor in data:
+        # {code, toc, env}. Discovery starts at the code address
+        # and the TOC is reported for the caller to load into r2.
+        data = bytearray(build(relocations=RELOCATIONS[:3], entry=0x1000))
+        struct.pack_into(">III", data, 0x2000, 0, 0x1000, 0)
+        result = pipeline.run_pipeline(bytes(data), capacity=0x2000,
+                                       base=BASE)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["stage"], "done")
+        self.assertEqual(result["entry"], BASE)
+        self.assertEqual(result["toc"], DATA)
+        self.assertTrue(result["entry_descriptor"])
+
+    def test_invalid_opd_descriptor_stops_named(self):
+        data = bytearray(build(relocations=RELOCATIONS[:3], entry=0x1000))
+        struct.pack_into(">III", data, 0x2000, 0x9000, 0x1000, 0)
+        result = pipeline.run_pipeline(bytes(data), capacity=0x2000,
+                                       base=BASE)
+        self.assertEqual(result["stage"], "load")
+        self.assertIsNone(result["source"])
+        self.assertTrue(any("descriptor" in e for e in result["errors"]))
+
     def test_unknown_relocation_stops_at_load(self):
         relocations = RELOCATIONS + [(0x30, 999, 0, 1, 0)]
         result = pipeline.run_pipeline(build(relocations),
@@ -161,7 +184,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_unknown_instruction_stops_at_discovery(self):
         words = list(WORDS)
-        words[9] = 0xFFFFFFFF  # helper body
+        words[9] = 0x00000000  # helper body
         result = pipeline.run_pipeline(build(words=words),
                                        capacity=0x2000, base=BASE)
         self.assertEqual(result["stage"], "discover")
