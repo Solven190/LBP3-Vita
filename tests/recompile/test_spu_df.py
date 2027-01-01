@@ -121,9 +121,9 @@ class SpuDfTests(unittest.TestCase):
             ins = decode(word, BASE)
             self.assertEqual(ins.mnemonic, mnemonic)
             self.assertEqual(ins.ops, {"rt": 1, "ra": 2, "rb": 3})
-        # Neighbours stay unknown, named by address and word: the
-        # double fused subtract/negate forms beside dfma.
-        for op in (0x35D, 0x35E, 0x35F):
+        # The neighbouring encoding below dfma stays unknown,
+        # named by address and word.
+        for op in (0x35B,):
             word = rr(op, 1, 2, 3)
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)

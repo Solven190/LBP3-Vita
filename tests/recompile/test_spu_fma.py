@@ -126,10 +126,8 @@ class SpuFmaTests(unittest.TestCase):
             self.assertEqual(ins.ops,
                              {"rt": 1, "ra": 2, "rb": 3, "rc": 4})
         # Neighbours stay unknown, named by address and word: the
-        # unused RRR encodings beside selb and shufb, and the
-        # double-precision fused subtract form beside dfma.
-        for word in (rrr(0x09, 1, 2, 3, 4), rrr(0x0A, 1, 2, 3, 4),
-                     (0x35D << 21) | (3 << 14) | (2 << 7) | 1):
+        # unused RRR encodings beside selb and shufb.
+        for word in (rrr(0x09, 1, 2, 3, 4), rrr(0x0A, 1, 2, 3, 4)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

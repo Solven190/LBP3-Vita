@@ -591,12 +591,15 @@ def _emit(instr, targets, block=()):
                 "fnms": f"std::fma(-({a}), {b}, {c})"}[m]
         return _lanes(f"{rt}[lane] = std::bit_cast<std::uint32_t>("
                       f"{expr});")
-    if m in ("dfa", "dfs", "dfm", "dfma"):
+    if m in ("dfa", "dfs", "dfm", "dfma", "dfms", "dfnms",
+             "dfnma"):
         # Two doubleword slots: word elements 0-1 and 2-3, the
-        # even element the high word. dfma also reads rt as the
-        # addend; every source is captured before either write,
-        # so aliasing is safe. The dfma multiplication is exact
-        # and rounded once, as documented. Host double; FPSCR
+        # even element the high word. The fused forms also read
+        # rt as the addend; every source is captured before
+        # either write, so aliasing is safe. Their multiplication
+        # is exact and rounded once, as documented; dfnms and
+        # dfnma negate the rounded dfms/dfma result, except that
+        # a QNaN result has sign bit zero. Host double; FPSCR
         # exception flags are not modelled.
         def slot(reg_no, index):
             reg = _reg(reg_no)
@@ -606,10 +609,19 @@ def _emit(instr, targets, block=()):
         lines = ["{"]
         for index in range(2):
             a, b = slot(ops["ra"], index), slot(ops["rb"], index)
+            c = slot(ops["rt"], index)
             expr = {"dfa": f"{a} + {b}", "dfs": f"{a} - {b}",
                     "dfm": f"{a} * {b}",
-                    "dfma": f"std::fma({a}, {b}, "
-                            f"{slot(ops['rt'], index)})"}[m]
+                    "dfma": f"std::fma({a}, {b}, {c})",
+                    "dfms": f"std::fma({a}, {b}, -({c}))",
+                    "dfnms": f"-(std::fma({a}, {b}, -({c})))",
+                    "dfnma": f"-(std::fma({a}, {b}, {c}))"}[m]
+            if m in ("dfnms", "dfnma"):
+                lines.append(f"  double v{index} = {expr};")
+                lines.append(
+                    f"  if (std::isnan(v{index})) "
+                    f"v{index} = std::fabs(v{index});")
+                expr = f"v{index}"
             lines.append(f"  std::uint64_t d{index} = "
                          f"std::bit_cast<std::uint64_t>({expr});")
         for index in range(2):

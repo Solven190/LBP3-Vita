@@ -191,10 +191,12 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   same way, immediates the documented u3/s3 values.
   Double-precision arithmetic (`dfa`/`dfs`/`dfm` on the two
   doubleword slots, word elements 0-1 and 2-3 with the even
-  element the high word, and `dfma` reading rt also as the
-  addend with the multiplication exact and rounded once) is
-  host double; FPSCR exception flags are not modelled, and the
-  double fused subtract/negate and compare forms trap by name.
+  element the high word, and the fused `dfma`/`dfms`/`dfnms`/
+  `dfnma` reading rt also as the addend with the multiplication
+  exact and rounded once, the negate forms negating the rounded
+  result except that a QNaN result has sign bit zero) is host
+  double; FPSCR exception flags are not modelled, and the
+  double compare forms trap by name.
   Count and sign-extend forms (`clz` per word, zero giving 32;
   `cntb` ones per byte; `xsbh` low byte of each halfword to
   16 bits, `xshw` low halfword of each word to 32 bits, `xswd`

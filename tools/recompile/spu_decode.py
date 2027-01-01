@@ -119,6 +119,9 @@ _RR_FORM = {
     0x2CD: "dfs",
     0x2CE: "dfm",
     0x35C: "dfma",
+    0x35D: "dfms",
+    0x35E: "dfnms",
+    0x35F: "dfnma",
 }
 
 # Convert format: 10-bit opcode, then an I8 scale field. The
