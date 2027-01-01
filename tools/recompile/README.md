@@ -161,12 +161,18 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   half) from the local store, land each segment 16-byte aligned
   from the data buffer start, and validate the whole list
   before a byte moves, so a bad element anywhere refuses by
-  name with its index and transfers nothing. Atomic commands,
-  mailboxes, signals, stall-and-notify list elements and
-  asynchronous timing are not modelled and refuse by name.
+  name with its index and transfers nothing. Mailboxes carry
+  32-bit messages to and from the host (outbound and interrupt
+  one entry each, inbound a four-entry queue) and the two signal
+  notification registers take host writes in overwrite or
+  logical-OR mode, cleared by the program's read; reading an
+  empty mailbox or signal or writing a full mailbox refuses by
+  name instead of stalling or dropping a message. Atomic
+  commands, stall-and-notify list elements and asynchronous
+  timing are not modelled and refuse by name.
 
 Not yet: the rest of VMX and SPU, SPRs beyond LR/CTR, XER and
 overflow forms, FPSCR and VSCR exception bits and rounding-mode
-control, load/store update and string forms, and SPU mailboxes,
-signals and SPURS. Each arrives with its own tests,
-driven by what real code actually uses.
+control, load/store update and string forms, and SPURS. Each
+arrives with its own tests, driven by what real code actually
+uses.

@@ -26,6 +26,9 @@ enum class SpuDmaError {
     OutOfBounds,
     ListStallUnsupported,
     ListElement,
+    MailboxFull,
+    MailboxEmpty,
+    SignalEmpty,
 };
 
 // Stable trap names for lifted code and logs.
@@ -49,12 +52,24 @@ const char* spu_dma_error_name(SpuDmaError error);
 // each 16-byte aligned. The whole list is validated before a
 // byte moves, and a refusal names the element that caused it.
 //
+// Mailboxes carry 32-bit messages between the program and the
+// host: outbound (channel 28, one entry), inbound (29, four
+// entries) and outbound interrupt (30, one entry; the interrupt
+// itself is the host's business, the entry is modelled). The two
+// signal notification registers (channels 3 and 4) are written
+// by the host in overwrite or logical-OR mode and cleared by
+// the program's read. Reading an empty mailbox or signal, or
+// writing a full mailbox, would stall on hardware; lifted code
+// cannot stall, so each is a named refusal with state unchanged
+// (hardware would overwrite the last inbound entry instead; this
+// model refuses rather than silently drop a message).
+//
 // Transfers complete synchronously in this model, so fence and
 // barrier command variants are accepted with the plain command:
 // their ordering is trivially satisfied. Asynchronous timing,
-// stall-and-notify list elements, atomic commands, mailboxes,
-// signals and SPURS are not modelled; a request for any of them
-// is refused by name, never guessed. The guest arena is addressed by offset, so an
+// stall-and-notify list elements, atomic commands and SPURS are
+// not modelled; a request for any of them is refused by name,
+// never guessed. The guest arena is addressed by offset, so an
 // effective address outside it (including any nonzero high half
 // the arena cannot hold) is out of bounds.
 class SpuMfc {
@@ -73,13 +88,34 @@ public:
     static constexpr std::uint32_t kWrTagMask = 22;
     static constexpr std::uint32_t kWrTagUpdate = 23;
     static constexpr std::uint32_t kRdTagStat = 24;
+    static constexpr std::uint32_t kRdSigNotify1 = 3;
+    static constexpr std::uint32_t kRdSigNotify2 = 4;
+    static constexpr std::uint32_t kWrOutMbox = 28;
+    static constexpr std::uint32_t kRdInMbox = 29;
+    static constexpr std::uint32_t kWrOutIntrMbox = 30;
+
+    // How a host signal write combines with an unread register.
+    enum class SignalMode { Overwrite, LogicalOr };
 
     bool write_channel(std::uint32_t channel, std::uint32_t value);
     std::optional<std::uint32_t> read_channel(std::uint32_t channel);
-    // Capacity of a channel. Command-parameter channels are
+    // Capacity of a channel, as the SPU ISA documents for
+    // rchcnt: entries waiting on a read channel, slots free on
+    // a write channel. Command-parameter channels are
     // non-blocking and report one; an unimplemented channel
-    // reports zero, as the SPU ISA documents for rchcnt.
+    // reports zero.
     std::uint32_t channel_count(std::uint32_t channel) const;
+
+    // Host side of the mailboxes and signals. A refused call
+    // returns false (or no value) with last_error named and
+    // state unchanged.
+    bool host_write_in_mbox(std::uint32_t value);
+    std::optional<std::uint32_t> host_read_out_mbox();
+    std::optional<std::uint32_t> host_read_out_intr_mbox();
+    bool host_write_signal(std::uint32_t channel,
+                           std::uint32_t value);
+    bool host_set_signal_mode(std::uint32_t channel,
+                              SignalMode mode);
 
     SpuDmaError last_error() const { return last_error_; }
     std::uint32_t last_error_channel() const {
@@ -107,6 +143,21 @@ private:
     std::uint32_t eal_ = 0;
     std::uint32_t size_ = 0;
     std::uint32_t tag_id_ = 0;
+
+    // Mailboxes: outbound and interrupt hold one entry each,
+    // inbound is a four-entry queue (head index and count).
+    std::optional<std::uint32_t> out_mbox_;
+    std::optional<std::uint32_t> out_intr_mbox_;
+    static constexpr std::size_t kInMboxCapacity = 4;
+    std::uint32_t in_mbox_[kInMboxCapacity] = {};
+    std::size_t in_mbox_head_ = 0;
+    std::size_t in_mbox_count_ = 0;
+
+    // Signal registers: pending value (a written zero counts),
+    // cleared by the program's read, and per-register mode.
+    std::optional<std::uint32_t> signal_[2];
+    SignalMode signal_mode_[2] = {SignalMode::Overwrite,
+                                  SignalMode::Overwrite};
 
     std::uint32_t tag_mask_ = 0;
     // Tag groups whose transfers have completed and whose status
