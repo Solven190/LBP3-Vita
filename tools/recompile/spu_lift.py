@@ -32,6 +32,11 @@ def _emit(instr, targets, block=()):
     if m in ("il", "ila"):
         value = ops["imm"] & 0xFFFFFFFF
         return _lanes(f"{rt}[lane] = 0x{value:08x}u;")
+    if m in ("andi", "xori"):
+        imm = ops["imm"] & 0xFFFFFFFF
+        src = f"{_reg(ops['ra'])}[lane]"
+        oper = "&" if m == "andi" else "^"
+        return _lanes(f"{rt}[lane] = {src} {oper} 0x{imm:08x}u;")
     if m in ("ai", "sfi", "ori"):
         imm = ops["imm"] & 0xFFFFFFFF
         src = f"{_reg(ops['ra'])}[lane]"
@@ -39,12 +44,52 @@ def _emit(instr, targets, block=()):
                 "sfi": f"0x{imm:08x}u - {src}",
                 "ori": f"{src} | 0x{imm:08x}u"}[m]
         return _lanes(f"{rt}[lane] = {expr};")
-    if m in ("a", "sf", "or"):
+    if m in ("a", "sf", "or", "and", "xor", "nand", "nor"):
         a = f"{_reg(ops['ra'])}[lane]"
         b = f"{_reg(ops['rb'])}[lane]"
         expr = {"a": f"{a} + {b}", "sf": f"{b} - {a}",
-                "or": f"{a} | {b}"}[m]
+                "or": f"{a} | {b}", "and": f"{a} & {b}",
+                "xor": f"{a} ^ {b}", "nand": f"~({a} & {b})",
+                "nor": f"~({a} | {b})"}[m]
         return _lanes(f"{rt}[lane] = {expr};")
+    if m == "selb":
+        a = f"{_reg(ops['ra'])}[lane]"
+        b = f"{_reg(ops['rb'])}[lane]"
+        c = f"{_reg(ops['rc'])}[lane]"
+        return _lanes(f"{rt}[lane] = ({a} & ~{c}) | ({b} & {c});")
+    if m in ("shl", "rot"):
+        a = f"{_reg(ops['ra'])}[lane]"
+        b = f"{_reg(ops['rb'])}[lane]"
+        if m == "rot":
+            # Rotate count is the low five bits of each lane.
+            return _lanes(
+                f"{rt}[lane] = std::rotl({a}, "
+                f"static_cast<int>({b} & 31u));")
+        # Shift count is the low six bits; 32 or more gives zero.
+        return _lanes(
+            f"{rt}[lane] = (({b} & 63u) < 32u) "
+            f"? ({a} << ({b} & 63u)) : 0u;")
+    if m in ("shli", "roti"):
+        a = f"{_reg(ops['ra'])}[lane]"
+        if m == "roti":
+            return _lanes(
+                f"{rt}[lane] = std::rotl({a}, {ops['imm'] & 31});")
+        if ops["imm"] >= 32:
+            return _lanes(f"{rt}[lane] = 0u;")
+        return _lanes(f"{rt}[lane] = {a} << {ops['imm']}u;")
+    if m in ("ceq", "cgt"):
+        a = f"{_reg(ops['ra'])}[lane]"
+        b = f"{_reg(ops['rb'])}[lane]"
+        cond = f"{a} == {b}" if m == "ceq" else (
+            f"std::bit_cast<std::int32_t>({a}) > "
+            f"std::bit_cast<std::int32_t>({b})")
+        return _lanes(f"{rt}[lane] = ({cond}) ? 0xFFFFFFFFu : 0u;")
+    if m in ("ceqi", "cgti"):
+        a = f"{_reg(ops['ra'])}[lane]"
+        imm = ops["imm"] & 0xFFFFFFFF
+        cond = f"{a} == 0x{imm:08x}u" if m == "ceqi" else (
+            f"std::bit_cast<std::int32_t>({a}) > {ops['imm']}")
+        return _lanes(f"{rt}[lane] = ({cond}) ? 0xFFFFFFFFu : 0u;")
     if m in ("fa", "fs", "fm"):
         # Host float arithmetic. SPU single precision has an
         # extended exponent range and flush behaviour that are

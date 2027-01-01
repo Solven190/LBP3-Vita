@@ -95,7 +95,13 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
 
 - `spu_decode.py` / `spu_lift.py` — an SPU core: immediate loads
   (`il`, `ila`), word add/subtract immediate and register forms
-  (`ai`, `sfi`, `a`, `sf`), `ori`/`or`, single-precision
+  (`ai`, `sfi`, `a`, `sf`), word logic register and immediate
+  forms (`and`, `xor`, `nand`, `nor`, `or`, `andi`, `xori`,
+  `ori`), bit select (`selb`), word shift/rotate register and
+  immediate forms (`shl`, `rot`, `shli`, `roti`; shift counts are
+  the low six bits and 32 or more gives zero, rotate counts the
+  low five bits), word compares (`ceq`, `cgt` signed, `ceqi`,
+  `cgti`), single-precision
   `fa`/`fs`/`fm`, quadword local-store `lqd`/`stqd` (effective
   address aligned down to 16 bytes, bounds checked for the whole
   quadword so a failed access changes nothing), and branches

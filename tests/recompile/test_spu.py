@@ -296,7 +296,7 @@ class SpuTests(unittest.TestCase):
         for word in (rr(0x3C4, 1, 2, 3),      # mpy
                      rr(0x20B, 1, 2, 3),      # shufb (RRR-shaped)
                      0xFFFFFFFF,
-                     rr(0x0C1, 1, 2, 3)):     # and, not yet
+                     rr(0x05A, 1, 2, 3)):     # rotma, not yet
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)

@@ -27,7 +27,7 @@ class Instr:
 
     def text(self):
         parts = [self.mnemonic]
-        for key in ("rt", "ra", "rb", "imm", "disp", "target",
+        for key in ("rt", "ra", "rb", "rc", "imm", "disp", "target",
                     "channel"):
             if key in self.ops:
                 parts.append(f"{key}={self.ops[key]}")
@@ -45,7 +45,15 @@ _RR_FORM = {
     0x00F: "rchcnt",
     0x040: "sf",
     0x041: "or",
+    0x049: "nor",
+    0x058: "rot",
+    0x05B: "shl",
     0x0C0: "a",
+    0x0C1: "and",
+    0x0C9: "nand",
+    0x240: "cgt",
+    0x241: "xor",
+    0x3C0: "ceq",
     0x10D: "wrch",
     0x1A8: "bi",
     0x1A9: "bisl",
@@ -59,7 +67,11 @@ _RR_FORM = {
 _RI10_FORM = {
     0x04: "ori",
     0x0C: "sfi",
+    0x14: "andi",
     0x1C: "ai",
+    0x44: "xori",
+    0x4C: "cgti",
+    0x7C: "ceqi",
     0x24: "stqd",
     0x34: "lqd",
 }
@@ -77,11 +89,28 @@ _RI16_FORM = {
 # RI18 format: 7-bit opcode -> mnemonic.
 _RI18_FORM = {0x21: "ila"}
 
+# RI7 format: 11-bit opcode -> mnemonic. The immediate sits in
+# the rb field: shli takes an unsigned 6-bit count, roti a
+# signed 7-bit count (negative rotates right).
+_RI7_FORM = {
+    0x078: "roti",
+    0x07B: "shli",
+}
+
+# RRR format: 4-bit opcode -> mnemonic. rc sits above rb.
+_RRR_FORM = {0x08: "selb"}
+
 
 def decode(word, address=0):
     rt = word & 0x7F
     ra = (word >> 7) & 0x7F
     rb = (word >> 14) & 0x7F
+
+    op4 = word >> 28
+    if op4 in _RRR_FORM:
+        return Instr(_RRR_FORM[op4], address, word,
+                     {"rt": rt, "ra": ra, "rb": rb,
+                      "rc": (word >> 21) & 0x7F})
 
     op7 = word >> 25
     if op7 in _RI18_FORM:
@@ -110,6 +139,11 @@ def decode(word, address=0):
                      {"rt": rt, "ra": ra, "imm": imm})
 
     op11 = word >> 21
+    if op11 in _RI7_FORM:
+        mnemonic = _RI7_FORM[op11]
+        imm = rb & 0x3F if mnemonic == "shli" else _sign(rb, 7)
+        return Instr(mnemonic, address, word,
+                     {"rt": rt, "ra": ra, "imm": imm})
     if op11 == 0x001:
         return Instr("lnop", address, word, {})
     if op11 in _RR_FORM:
