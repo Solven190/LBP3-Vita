@@ -46,6 +46,11 @@ for ps3recomp (MIT, study only, no code copied) is in
   direct labels, call resume sites) dispatches, so returns and
   indirect branches to known entries work. An address with no
   chunk traps by name (`unknown_pc`), as does the step limit.
+  With PRX import stubs given, the dispatcher also takes the
+  runtime kernel and pc arriving at a bound import entry calls
+  the named stub, which resumes at lr; discovery treats import
+  entries as external, never decoding or merging them, and an
+  import entry overlapping discovered code is a named error.
 - `service_stubs.py` — generates C++ stubs from PRX import tables
   (`tools/elf/prx.py`). Each distinct library/NID pair gets one stub
   keyed `library:0xNNNNNNNN`, bound to every distinct guest entry
@@ -58,8 +63,10 @@ for ps3recomp (MIT, study only, no code copied) is in
   malformed table yields named errors and no source. The manifest
   types live in `engine/services/service_stubs.hpp`.
 - `pipeline.py` — the end-to-end path from ELF bytes to lifted
-  C++: load segments and apply relocations (`tools/elf`), discover
-  functions from the entry point, then lift with the dispatcher.
+  C++: load segments and apply relocations (`tools/elf`), turn
+  PRX import tables into named stubs with entries rebased to the
+  load base, discover functions from the entry point, then lift
+  with the dispatcher.
   Each stage feeds the next and a failure stops the pipeline at
   its stage, named by stage and reason, with no generated source.
   The result carries the loaded image beside the source, so a

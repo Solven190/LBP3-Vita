@@ -12,6 +12,10 @@ pattern (bounds check, constant table base, scaled index, table
 load, indirect branch through CTR); its entries then become labels
 with the table as evidence. Discovery repeats until the seed set
 stops growing, so boundaries never depend on processing order.
+Import entries given as external are never decoded or merged: a
+branch to one is recorded in import_targets, a call resumes after
+it, and the dispatcher routes pc to the named service stub. An
+import entry overlapping discovered code is a named error.
 Nothing else is guessed:
 an out-of-range or misaligned target, an unknown instruction, code
 falling off the image end, and overlapping functions are all named
@@ -50,6 +54,7 @@ class Function:
     reachable: frozenset
     tail_calls: frozenset = frozenset()
     jump_tables: tuple = ()
+    import_targets: frozenset = frozenset()
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,7 @@ class Program:
     end: int
     functions: tuple
     chunks: tuple
+    external: tuple = ()
 
 
 def _validate_target(source, target, base, end, what):
@@ -156,7 +162,7 @@ def _jump_table_at(words, base, end, site):
                      default=bc_ins.ops["li"])
 
 
-def _discover_once(words, base, end, seeds):
+def _discover_once(words, base, end, seeds, external=frozenset()):
     """One pass over the current seeds.
 
     Returns (functions, call_targets, branch_sources): direct call
@@ -169,6 +175,7 @@ def _discover_once(words, base, end, seeds):
     for seed in seeds:
         reachable, labels, resumes, indirect, tails = \
             set(), set(), set(), set(), set()
+        import_targets = set()
         jump_tables = {}
         stack = [seed]
         while stack:
@@ -201,6 +208,18 @@ def _discover_once(words, base, end, seeds):
 
             if m in ("b", "bl", "bc"):
                 target = instr.ops["li"]
+                if target in external:
+                    # Import entry: the stub lives outside the lifted
+                    # code, so it is never decoded or merged. A call
+                    # resumes at the next instruction; the dispatcher
+                    # routes pc to the named stub.
+                    import_targets.add(target)
+                    if instr.ops.get("lk"):
+                        resumes.add(fallthrough)
+                        push_fallthrough()
+                    elif m == "bc":
+                        push_fallthrough()
+                    continue
                 _validate_target(address, target, base, end, "direct branch")
                 if instr.ops.get("lk"):
                     # A direct call: the target is a function seed and
@@ -243,19 +262,29 @@ def _discover_once(words, base, end, seeds):
             reachable=frozenset(reachable),
             tail_calls=frozenset(tails),
             jump_tables=tuple(jump_tables[site]
-                              for site in sorted(jump_tables))))
+                              for site in sorted(jump_tables)),
+            import_targets=frozenset(import_targets)))
     return functions, call_targets, branch_sources
 
 
-def discover_functions(words, base, entry_points):
+def discover_functions(words, base, entry_points,
+                       external_entries=()):
     if base % 4:
         raise DiscoveryError(base, "image base is not 4-aligned")
     end = base + 4 * len(words)
     if not words:
         raise DiscoveryError(base, "empty image")
 
+    external = frozenset(external_entries)
+    for entry in sorted(external):
+        if entry % 4:
+            raise DiscoveryError(
+                entry, "import entry is not 4-aligned")
     seeds = {}
     for entry in entry_points:
+        if entry in external:
+            raise DiscoveryError(
+                entry, "entry point is an import entry, not code")
         _validate_target(entry, entry, base, end, "entry point")
         seeds.setdefault(entry, []).append("entry point")
     if not seeds:
@@ -263,7 +292,7 @@ def discover_functions(words, base, entry_points):
 
     while True:
         functions, call_targets, branch_sources = _discover_once(
-            words, base, end, seeds)
+            words, base, end, seeds, external)
         grew = False
         for target, evidence in call_targets.items():
             if target not in seeds:
@@ -288,8 +317,17 @@ def discover_functions(words, base, entry_points):
                  evidence=tuple(seeds[f.seed]), labels=f.labels,
                  resume_sites=f.resume_sites,
                  indirect_sites=f.indirect_sites, reachable=f.reachable,
-                 tail_calls=f.tail_calls, jump_tables=f.jump_tables)
+                 tail_calls=f.tail_calls, jump_tables=f.jump_tables,
+                 import_targets=f.import_targets)
         for f in functions]
+    for func in functions:
+        overlap = sorted(func.reachable & external)
+        if overlap:
+            raise DiscoveryError(
+                overlap[0],
+                "import entry overlaps discovered code in function "
+                f"[0x{func.start:08x}, 0x{func.end:08x}); ownership "
+                "is not guessed")
     functions.sort(key=lambda f: f.start)
     for first, second in zip(functions, functions[1:]):
         if second.start < first.end:
@@ -306,4 +344,5 @@ def discover_functions(words, base, entry_points):
         chunks.update(a for a in func.resume_sites
                       if func.start <= a < func.end)
     return Program(base=base, end=end, functions=tuple(functions),
-                   chunks=tuple(sorted(chunks)))
+                   chunks=tuple(sorted(chunks)),
+                   external=tuple(sorted(external)))

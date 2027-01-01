@@ -2,9 +2,12 @@
 
 Stages, in order, each feeding the next and none skipping a
 failure: load (analyze, place segments in a bounded image, apply
-SCE relocations), discover (function boundaries from the entry
-point, evidence only), lift (generated C++ chunks plus the pc
-dispatcher). A failure stops the pipeline at its stage, named by
+SCE relocations), imports (PRX import tables become named service
+stubs, entries rebased to the load base), discover (function
+boundaries from the entry point, evidence only, import entries
+external), lift (generated C++ chunks plus the pc dispatcher,
+which routes pc at an import entry to its stub). A failure stops
+the pipeline at its stage, named by
 stage and reason, with no generated source; unknown relocations,
 instructions and targets are named by the stage that meets them,
 never guessed.
@@ -21,16 +24,50 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "elf"))
+import analyze_elf  # noqa: E402
 import load_image  # noqa: E402
+import service_stubs  # noqa: E402
 from ppu_dispatch import lift_program  # noqa: E402
 from ppu_functions import DiscoveryError, discover_functions  # noqa: E402
+
+
+def _rebase_imports(imports, segments):
+    """Rebase PRX import entries from vaddr to load addresses.
+
+    An entry outside every loaded segment cannot be placed, so it
+    is a named error rather than a guess.
+    """
+    errors = []
+    rebased = []
+    for item in imports:
+        copy = dict(item)
+        for key in ("func_entries", "var_entries", "tls_entries"):
+            entries = []
+            for entry in item.get(key) or []:
+                placed = None
+                for segment in segments:
+                    start = segment["vaddr"]
+                    if start <= entry < start + segment["memsz"]:
+                        placed = segment["load_addr"] + entry - start
+                        break
+                if placed is None:
+                    errors.append(
+                        f"{item.get('library')} import entry "
+                        f"{entry:#x} is outside every loaded segment")
+                else:
+                    entries.append(placed)
+            copy[key] = entries
+        rebased.append(copy)
+    return rebased, errors
 
 
 def run_pipeline(data, capacity, base=None):
     """Return a result dict; source is C++ text only on success."""
     result = {"stage": "load", "errors": [], "base": base,
               "entry": None, "applied": 0, "image": None,
-              "functions": [], "chunks": [], "source": None}
+              "functions": [], "chunks": [], "source": None,
+              "imports": [], "unsupported_imports": [],
+              "dispatch_needs_kernel": False}
 
     loaded = load_image.load_image(data, capacity, base=base)
     if loaded["errors"]:
@@ -47,13 +84,34 @@ def run_pipeline(data, capacity, base=None):
     result["applied"] = loaded["applied"]
     result["image"] = loaded["image"]
 
+    result["stage"] = "imports"
+    stubs = None
+    report = analyze_elf.analyze(data)
+    prx = report.get("prx") or {}
+    raw_imports = prx.get("imports") or []
+    if raw_imports:
+        rebased, errors = _rebase_imports(raw_imports,
+                                          loaded["segments"])
+        if errors:
+            result["errors"] = errors
+            return result
+        stubs = service_stubs.generate_service_stubs(rebased)
+        if stubs["errors"]:
+            result["errors"] = stubs["errors"]
+            return result
+        result["imports"] = stubs["bindings"]
+        result["unsupported_imports"] = stubs["unsupported"]
+        result["dispatch_needs_kernel"] = True
+
     result["stage"] = "discover"
     image = loaded["image"]
     padded = image + bytes(-len(image) % 4)
     words = list(struct.unpack(f">{len(padded) // 4}I", padded))
     try:
-        program = discover_functions(words, loaded["base"],
-                                     [loaded["entry"]])
+        program = discover_functions(
+            words, loaded["base"], [loaded["entry"]],
+            external_entries=[b["entry"]
+                              for b in result["imports"]])
     except DiscoveryError as error:
         result["errors"] = [str(error)]
         return result
@@ -64,8 +122,9 @@ def run_pipeline(data, capacity, base=None):
     try:
         result["source"] = lift_program(words, loaded["base"],
                                         [loaded["entry"]],
-                                        program=program)
-    except DiscoveryError as error:
+                                        program=program,
+                                        imports=stubs)
+    except (DiscoveryError, ValueError) as error:
         result["errors"] = [str(error)]
         result["source"] = None
         return result
@@ -109,7 +168,8 @@ def main(argv=None):
     print(f"entry={result['entry']:#x} base={result['base']:#x} "
           f"relocations={result['applied']} "
           f"functions={len(result['functions'])} "
-          f"chunks={len(result['chunks'])}")
+          f"chunks={len(result['chunks'])} "
+          f"imports={len(result['imports'])}")
     return 0
 
 
