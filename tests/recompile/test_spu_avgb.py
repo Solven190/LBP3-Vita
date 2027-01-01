@@ -102,8 +102,8 @@ class SpuByteArithmeticTests(unittest.TestCase):
             self.assertEqual(ins.mnemonic, mnemonic)
             self.assertEqual(ins.ops, {"rt": 1, "ra": 2, "rb": 3})
         # Neighbours stay unknown, named by address and word:
-        # andc/orc (complement logic) and the would-be byte add.
-        for word in (rr(0x2C1, 1, 2, 3), rr(0x2C9, 1, 2, 3),
+        # orx, the unused encoding beside andc, and the would-be byte add.
+        for word in (rr(0x1F0, 1, 2, 3), rr(0x2C2, 1, 2, 3),
                      rr(0x0D0, 1, 2, 3)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)

@@ -103,7 +103,8 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   (`il`, `ila`, `ilh` into every halfword, `ilhu`/`iohl`
   forming a 32-bit constant from unsigned halves), word add/subtract immediate and register forms
   (`ai`, `sfi`, `a`, `sf`), word logic register and immediate
-  forms (`and`, `xor`, `nand`, `nor`, `or`, `andi`, `xori`,
+  forms (`and`, `xor`, `nand`, `nor`, `or`, `andc`, `orc`,
+  `eqv`, `andi`, `xori`,
   `ori`), bit select (`selb`), byte shuffle (`shufb`; each
   control byte selects a byte of either source or the constants
   0, 0x80, 0xFF by its documented pattern), word shift/rotate

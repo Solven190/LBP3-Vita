@@ -111,13 +111,15 @@ def _emit(instr, targets, block=()):
                 "sfi": f"0x{imm:08x}u - {src}",
                 "ori": f"{src} | 0x{imm:08x}u"}[m]
         return _lanes(f"{rt}[lane] = {expr};")
-    if m in ("a", "sf", "or", "and", "xor", "nand", "nor"):
+    if m in ("a", "sf", "or", "and", "xor", "nand", "nor",
+             "andc", "orc", "eqv"):
         a = f"{_reg(ops['ra'])}[lane]"
         b = f"{_reg(ops['rb'])}[lane]"
         expr = {"a": f"{a} + {b}", "sf": f"{b} - {a}",
                 "or": f"{a} | {b}", "and": f"{a} & {b}",
                 "xor": f"{a} ^ {b}", "nand": f"~({a} & {b})",
-                "nor": f"~({a} | {b})"}[m]
+                "nor": f"~({a} | {b})", "andc": f"{a} & ~{b}",
+                "orc": f"{a} | ~{b}", "eqv": f"{a} ^ ~{b}"}[m]
         return _lanes(f"{rt}[lane] = {expr};")
     if m == "selb":
         a = f"{_reg(ops['ra'])}[lane]"
