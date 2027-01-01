@@ -192,6 +192,54 @@ def _emit(instr, targets, block=()):
             f"  for (int lane = 0; lane < 4; ++lane) "
             f"{rt}[lane] = out[lane]; }}",
         ]
+    if m in ("rotqby", "rotqmby", "shlqby",
+             "rotqbyi", "rotqmbyi", "shlqbyi"):
+        # The whole quadword moves by bytes, byte 0 the most
+        # significant byte of word element 0. rotqby rotates
+        # left by the low four count bits; rotqmby shifts
+        # right by the two's complement of the low five count
+        # bits and shlqby shifts left by the low five, sixteen
+        # or more giving zero either way. Register counts come
+        # from word element 0 only. The source is snapshotted
+        # first, so an aliased target or count is safe.
+        if m == "rotqby":
+            count = f"({_reg(ops['rb'])}[0] & 0xFu)"
+        elif m == "rotqbyi":
+            count = f"{ops['imm'] & 0xF}u"
+        elif m == "rotqmby":
+            count = f"((0u - {_reg(ops['rb'])}[0]) & 31u)"
+        elif m == "rotqmbyi":
+            count = f"{(-ops['imm']) & 31}u"
+        elif m == "shlqby":
+            count = f"({_reg(ops['rb'])}[0] & 31u)"
+        else:
+            count = f"{ops['imm'] & 31}u"
+        src = ", ".join(f"{_reg(ops['ra'])}[{i}]" for i in range(4))
+        if m in ("rotqby", "rotqbyi"):
+            pick = ["      int idx = (byte + static_cast<int>(n)) & 15;",
+                    "      std::uint32_t sel = (src[idx / 4] >>",
+                    "          (24 - 8 * (idx % 4))) & 0xFFu;"]
+        elif m in ("rotqmby", "rotqmbyi"):
+            pick = ["      int idx = byte - static_cast<int>(n);",
+                    "      std::uint32_t sel = (n < 16u && idx >= 0)",
+                    "          ? ((src[idx / 4] >> (24 - 8 * (idx % 4)))",
+                    "              & 0xFFu) : 0u;"]
+        else:
+            pick = ["      int idx = byte + static_cast<int>(n);",
+                    "      std::uint32_t sel = (n < 16u && idx < 16)",
+                    "          ? ((src[idx / 4] >> (24 - 8 * (idx % 4)))",
+                    "              & 0xFFu) : 0u;"]
+        return [
+            "{ std::uint32_t src[4] = {" + src + "};",
+            f"  std::uint32_t n = {count};",
+            "  std::uint32_t out[4] = {0, 0, 0, 0};",
+            "  for (int byte = 0; byte < 16; ++byte) {",
+            *pick,
+            "      out[byte / 4] |= sel << (24 - 8 * (byte % 4));",
+            "  }",
+            f"  for (int lane = 0; lane < 4; ++lane) "
+            f"{rt}[lane] = out[lane]; }}",
+        ]
     if m in ("rotm", "rotma"):
         # Right shift by the two's complement of the low six
         # count bits; 32 or more shifts the whole word away.

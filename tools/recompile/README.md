@@ -159,7 +159,15 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   rotate counts the low four bits, and the masked forms shift
   right by the two's complement of the low five count bits,
   sign fill (arithmetic) or zero (logical) at 16 or more.
-  Double-precision forms are not decoded yet and trap by name.
+  Quadword rotate-by-bytes forms (`rotqby`/`rotqbyi` rotating
+  left by the low four count bits, `rotqmby`/`rotqmbyi` shifting
+  right by the two's complement of the low five count bits, and
+  `shlqby`/`shlqbyi` shifting left by the low five, sixteen or
+  more giving zero for both shifts) move the whole sixteen
+  bytes, byte 0 the most significant byte of word element 0,
+  register counts read from that element only; the by-bits
+  quadword forms stay named unknowns. Double-precision forms
+  are not decoded yet and trap by name.
   Count and sign-extend forms (`clz` per word, zero giving 32;
   `cntb` ones per byte; `xsbh` low byte of each halfword to
   16 bits, `xshw` low halfword of each word to 32 bits, `xswd`

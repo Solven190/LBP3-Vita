@@ -85,6 +85,9 @@ _RR_FORM = {
     0x2AE: "xshw",
     0x2B4: "cntb",
     0x2B6: "xsbh",
+    0x1DC: "rotqby",
+    0x1DD: "rotqmby",
+    0x1DF: "shlqby",
     0x2C4: "fa",
     0x2C5: "fs",
     0x2C6: "fm",
@@ -154,6 +157,9 @@ _RI7_FORM = {
     0x07D: "rotmhi",
     0x07E: "rotmahi",
     0x07F: "shlhi",
+    0x1FC: "rotqbyi",
+    0x1FD: "rotqmbyi",
+    0x1FF: "shlqbyi",
 }
 
 # RRR format: 4-bit opcode -> mnemonic. rc sits above rb.
@@ -210,7 +216,7 @@ def decode(word, address=0):
     op11 = word >> 21
     if op11 in _RI7_FORM:
         mnemonic = _RI7_FORM[op11]
-        imm = rb & 0x3F if mnemonic in ("shli", "shlhi") \
+        imm = rb & 0x3F if mnemonic in ("shli", "shlhi", "shlqbyi") \
             else _sign(rb, 7)
         return Instr(mnemonic, address, word,
                      {"rt": rt, "ra": ra, "imm": imm})
