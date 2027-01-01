@@ -168,8 +168,13 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   logical-OR mode, cleared by the program's read; reading an
   empty mailbox or signal or writing a full mailbox refuses by
   name instead of stalling or dropping a message. Atomic
-  commands, stall-and-notify list elements and asynchronous
-  timing are not modelled and refuse by name.
+  commands (GETLLAR/PUTLLC/PUTLLUC) reserve and write back one
+  128-byte cache line, 128-byte aligned on both sides; a
+  conditional write whose reserved line changed reports failure
+  on the RdAtomicStat channel and writes nothing, and a DMA
+  write overlapping the reserved line breaks the reservation.
+  Stall-and-notify list elements and asynchronous timing are
+  not modelled and refuse by name.
 
 Not yet: the rest of VMX and SPU, SPRs beyond LR/CTR, XER and
 overflow forms, FPSCR and VSCR exception bits and rounding-mode

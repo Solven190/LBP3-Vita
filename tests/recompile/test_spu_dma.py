@@ -264,9 +264,9 @@ class SpuDmaTests(unittest.TestCase):
         # Reading a write-only command channel.
         self.assert_refused(
             [rdch(3, MFC_LSA), bi(0)], guest, "channel_direction")
-        # An atomic lock-line command is not modelled yet.
+        # The quadword atomic variant is not modelled yet.
         self.assert_refused(
-            dma_words(0x100, 0x200, 32, 1, 0xD0, 10) + [bi(0)],
+            dma_words(0x100, 0x200, 32, 1, 0xB8, 10) + [bi(0)],
             guest, "dma_cmd_unsupported")
         # Tag identifier outside the documented 0..31.
         self.assert_refused(

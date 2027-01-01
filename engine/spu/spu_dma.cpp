@@ -21,6 +21,9 @@ constexpr std::uint32_t kCmdPutListFence = 0x26;
 constexpr std::uint32_t kCmdGetList = 0x44;
 constexpr std::uint32_t kCmdGetListBarrier = 0x45;
 constexpr std::uint32_t kCmdGetListFence = 0x46;
+constexpr std::uint32_t kCmdPutLlUc = 0xB0;
+constexpr std::uint32_t kCmdPutLlC = 0xB4;
+constexpr std::uint32_t kCmdGetLlAr = 0xD0;
 
 // Tag update requests: immediate, any group, all groups.
 constexpr std::uint32_t kTagUpdateImmediate = 0;
@@ -84,7 +87,8 @@ bool is_read_channel(std::uint32_t channel) {
            channel == SpuMfc::kRdTagStat ||
            channel == SpuMfc::kRdInMbox ||
            channel == SpuMfc::kRdSigNotify1 ||
-           channel == SpuMfc::kRdSigNotify2;
+           channel == SpuMfc::kRdSigNotify2 ||
+           channel == SpuMfc::kRdAtomicStat;
 }
 
 } // namespace
@@ -121,6 +125,8 @@ const char* spu_dma_error_name(SpuDmaError error) {
         return "mailbox_empty";
     case SpuDmaError::SignalEmpty:
         return "signal_empty";
+    case SpuDmaError::AtomicStatNotReady:
+        return "atomic_stat_not_ready";
     }
     return "dma_unknown";
 }
@@ -228,6 +234,15 @@ std::optional<std::uint32_t> SpuMfc::read_channel(
         reg.reset();
         return value;
     }
+    if (channel == kRdAtomicStat) {
+        if (!atomic_status_) {
+            refuse(SpuDmaError::AtomicStatNotReady, channel, 0);
+            return std::nullopt;
+        }
+        std::uint32_t status = *atomic_status_;
+        atomic_status_.reset();
+        return status;
+    }
     // Tag status: reading it with no update requested would block
     // on hardware. Lifted code cannot block, so it is a named
     // refusal instead of an invented status.
@@ -245,6 +260,8 @@ std::uint32_t SpuMfc::channel_count(std::uint32_t channel) const {
     switch (channel) {
     case kRdTagStat:
         return pending_status_ ? 1 : 0;
+    case kRdAtomicStat:
+        return atomic_status_ ? 1 : 0;
     case kWrOutMbox:
         return out_mbox_ ? 0 : 1;
     case kWrOutIntrMbox:
@@ -336,6 +353,10 @@ bool SpuMfc::issue(std::uint32_t cmd_value) {
     if (get_list || put_list) {
         return issue_list(cmd_value, get_list);
     }
+    if (opcode == kCmdGetLlAr || opcode == kCmdPutLlC ||
+        opcode == kCmdPutLlUc) {
+        return issue_atomic(cmd_value, opcode);
+    }
     if (!get && !put) {
         return refuse(SpuDmaError::CmdUnsupported, kCmd, cmd_value);
     }
@@ -365,6 +386,7 @@ bool SpuMfc::issue(std::uint32_t cmd_value) {
         std::memcpy(local, guest, size_);
     } else {
         std::memcpy(guest, local, size_);
+        break_reservation(ea, size_);
     }
     completed_tags_ |= std::uint32_t{1} << tag_id_;
     return true;
@@ -455,7 +477,71 @@ bool SpuMfc::issue_list(std::uint32_t cmd_value, bool get) {
             std::memcpy(local, guest, element.size);
         } else {
             std::memcpy(guest, local, element.size);
+            break_reservation(element.ea, element.size);
         }
+    }
+    completed_tags_ |= std::uint32_t{1} << tag_id_;
+    return true;
+}
+
+void SpuMfc::break_reservation(std::uint64_t ea,
+                               std::uint32_t size) {
+    if (reserved_ea_ && ea < *reserved_ea_ + kAtomicLine &&
+        *reserved_ea_ < ea + size) {
+        reserved_ea_.reset();
+    }
+}
+
+bool SpuMfc::issue_atomic(std::uint32_t cmd_value,
+                          std::uint32_t opcode) {
+    if (tag_id_ > kMaxTag) {
+        return refuse(SpuDmaError::TagOutOfRange, kTagId, tag_id_);
+    }
+    // Atomic transfers are exactly one 128-byte cache line,
+    // 128-byte aligned in the local store and in guest memory.
+    if (size_ != kAtomicLine) {
+        return refuse(SpuDmaError::SizeUnsupported, kSize, size_);
+    }
+    if (lsa_ % kAtomicLine != 0) {
+        return refuse(SpuDmaError::Alignment, kLsa, lsa_);
+    }
+    if (eal_ % kAtomicLine != 0) {
+        return refuse(SpuDmaError::Alignment, kEal, eal_);
+    }
+    const std::uint64_t ea =
+        (static_cast<std::uint64_t>(eah_) << 32) | eal_;
+    if (lsa_ > store_.capacity() ||
+        kAtomicLine > store_.capacity() - lsa_ ||
+        ea > guest_.capacity() ||
+        kAtomicLine > guest_.capacity() - ea) {
+        return refuse(SpuDmaError::OutOfBounds, kCmd, cmd_value);
+    }
+    // Everything is validated; only now does a byte move.
+    std::uint8_t* local = store_.data(lsa_);
+    std::uint8_t* guest =
+        guest_.data(static_cast<std::size_t>(ea));
+    if (opcode == kCmdGetLlAr) {
+        std::memcpy(local, guest, kAtomicLine);
+        std::memcpy(reserved_line_, guest, kAtomicLine);
+        reserved_ea_ = ea;
+        atomic_status_ = 0;
+    } else if (opcode == kCmdPutLlUc) {
+        std::memcpy(guest, local, kAtomicLine);
+        break_reservation(ea, kAtomicLine);
+        atomic_status_ = 0;
+    } else {
+        // PUTLLC writes only while the reservation stands: same
+        // line, bytes unchanged since it was reserved. Failure
+        // is reported by status, never by writing anyway.
+        const bool stands = reserved_ea_ && *reserved_ea_ == ea &&
+            std::memcmp(guest, reserved_line_, kAtomicLine) == 0;
+        if (stands) {
+            std::memcpy(guest, local, kAtomicLine);
+            atomic_status_ = 0;
+        } else {
+            atomic_status_ = 1;
+        }
+        reserved_ea_.reset();
     }
     completed_tags_ |= std::uint32_t{1} << tag_id_;
     return true;

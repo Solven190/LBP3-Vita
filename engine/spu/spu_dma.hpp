@@ -29,6 +29,7 @@ enum class SpuDmaError {
     MailboxFull,
     MailboxEmpty,
     SignalEmpty,
+    AtomicStatNotReady,
 };
 
 // Stable trap names for lifted code and logs.
@@ -64,12 +65,23 @@ const char* spu_dma_error_name(SpuDmaError error);
 // (hardware would overwrite the last inbound entry instead; this
 // model refuses rather than silently drop a message).
 //
+// Atomic commands work on one 128-byte cache line, 128-byte
+// aligned on both sides: GETLLAR copies the guest line into the
+// local store and reserves it, PUTLLC writes back only while
+// the reservation stands (the reserved line unchanged since),
+// and PUTLLUC writes unconditionally. The outcome is reported
+// on the RdAtomicStat channel (27): 0 for success, 1 for a
+// conditional write that found its reservation gone, in which
+// case nothing was written. A DMA write overlapping the
+// reserved line breaks the reservation, as a write from another
+// processor would. Reading the status with none pending would
+// stall on hardware; here it is a named refusal.
+//
 // Transfers complete synchronously in this model, so fence and
 // barrier command variants are accepted with the plain command:
 // their ordering is trivially satisfied. Asynchronous timing,
-// stall-and-notify list elements, atomic commands and SPURS are
-// not modelled; a request for any of them is refused by name,
-// never guessed. The guest arena is addressed by offset, so an
+// stall-and-notify list elements and SPURS are not modelled; a
+// request for any of them is refused by name, never guessed. The guest arena is addressed by offset, so an
 // effective address outside it (including any nonzero high half
 // the arena cannot hold) is out of bounds.
 class SpuMfc {
@@ -93,6 +105,7 @@ public:
     static constexpr std::uint32_t kWrOutMbox = 28;
     static constexpr std::uint32_t kRdInMbox = 29;
     static constexpr std::uint32_t kWrOutIntrMbox = 30;
+    static constexpr std::uint32_t kRdAtomicStat = 27;
 
     // How a host signal write combines with an unread register.
     enum class SignalMode { Overwrite, LogicalOr };
@@ -133,6 +146,10 @@ private:
                 std::uint32_t value, int element = -1);
     bool issue(std::uint32_t cmd_value);
     bool issue_list(std::uint32_t cmd_value, bool get);
+    bool issue_atomic(std::uint32_t cmd_value,
+                      std::uint32_t opcode);
+    // A write overlapping the reserved line breaks it.
+    void break_reservation(std::uint64_t ea, std::uint32_t size);
 
     LocalStore& store_;
     GuestMemory& guest_;
@@ -166,6 +183,13 @@ private:
     // Status prepared by a tag update, waiting for the status
     // channel read that reports and clears it.
     std::optional<std::uint32_t> pending_status_;
+
+    // Atomic reservation: guest line address and its bytes as
+    // reserved, plus the status waiting on RdAtomicStat.
+    static constexpr std::uint32_t kAtomicLine = 128;
+    std::optional<std::uint64_t> reserved_ea_;
+    std::uint8_t reserved_line_[kAtomicLine] = {};
+    std::optional<std::uint32_t> atomic_status_;
 
     SpuDmaError last_error_ = SpuDmaError::None;
     std::uint32_t last_error_channel_ = 0;
