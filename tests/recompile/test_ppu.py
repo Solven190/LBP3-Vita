@@ -107,9 +107,9 @@ def reference(words, gpr, memory):
             size = {"lbz": 1, "lhz": 2, "lwz": 4, "ld": 8,
                     "lbzx": 1, "lwzx": 4}[m]
             if m in ("lbzx", "lwzx"):
-                ea = (src_ra() + gpr[o["rb"]]) & MASK
+                ea = (src_ra() + gpr[o["rb"]]) & 0xFFFFFFFF
             else:
-                ea = (src_ra() + o.get("d", o.get("ds", 0))) & MASK
+                ea = (src_ra() + o.get("d", o.get("ds", 0))) & 0xFFFFFFFF
             if ea + size > len(mem):
                 return gpr, cr, lr, ctr, True, bytes(mem)
             gpr[o["rt"]] = int.from_bytes(mem[ea:ea + size], "big")
@@ -117,9 +117,9 @@ def reference(words, gpr, memory):
             size = {"stb": 1, "sth": 2, "stw": 4, "std": 8,
                     "stbx": 1, "stwx": 4}[m]
             if m in ("stbx", "stwx"):
-                ea = (src_ra() + gpr[o["rb"]]) & MASK
+                ea = (src_ra() + gpr[o["rb"]]) & 0xFFFFFFFF
             else:
-                ea = (src_ra() + o.get("d", o.get("ds", 0))) & MASK
+                ea = (src_ra() + o.get("d", o.get("ds", 0))) & 0xFFFFFFFF
             if ea + size > len(mem):
                 return gpr, cr, lr, ctr, True, bytes(mem)
             mem[ea:ea + size] = (gpr[o["rt"]] & ((1 << (8 * size)) - 1)
@@ -379,6 +379,17 @@ class PpuTests(unittest.TestCase):
             BLR,
         ]
         self.compare(words, [0] * 16, bytes(memory))
+
+    def test_effective_address_is_32_bit(self):
+        # Real code packs a begin/end pointer pair into one
+        # register and loads through it; only the low 32 bits
+        # form the effective address.
+        memory = bytearray(64)
+        memory[16:20] = bytes.fromhex("01020304")
+        words = [d(32, 4, 3, 0), d(36, 4, 3, 16), BLR]
+        gpr = [0] * 16
+        gpr[3] = (0x1234 << 32) | 16
+        self.compare(words, gpr, bytes(memory))
 
     def test_out_of_bounds_and_unknown_trap(self):
         words = [d(14, 3, 0, 60), d(32, 4, 3, 8), BLR]  # lwz at 68 of 64

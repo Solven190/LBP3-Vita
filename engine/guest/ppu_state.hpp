@@ -180,12 +180,16 @@ LBP3_NOINLINE inline std::array<std::uint32_t, 4> vector_shift_bits(
     return out;
 }
 
-// Big-endian guest loads and stores. The guest address is the arena
-// offset; anything outside returns nothing and the caller traps.
+// Big-endian guest loads and stores. The effective address is
+// 32-bit: real code packs a begin/end pointer pair into one
+// register and loads through it, so only the low 32 bits form
+// the arena offset. Anything outside returns nothing and the
+// caller traps.
 LBP3_NOINLINE inline std::optional<std::uint64_t> guest_load(
     const GuestMemory& memory,
                                                std::uint64_t address,
                                                int bytes) {
+    address &= 0xFFFFFFFFULL;
     if (address > memory.capacity() ||
         static_cast<std::uint64_t>(bytes) > memory.capacity() - address) {
         return std::nullopt;
@@ -200,6 +204,7 @@ LBP3_NOINLINE inline std::optional<std::uint64_t> guest_load(
 
 LBP3_NOINLINE inline bool guest_store(GuestMemory& memory, std::uint64_t address,
                         std::uint64_t value, int bytes) {
+    address &= 0xFFFFFFFFULL;
     if (address > memory.capacity() ||
         static_cast<std::uint64_t>(bytes) > memory.capacity() - address) {
         return false;
