@@ -1840,6 +1840,81 @@ int main() {
     check(proc_exit.pc == 0, "sys_process_exit does not return");
 
 
+    // Refused boot services identified from the public NID
+    // table and verified by recomputing the documented hash:
+    // sys_net_free_thread_context, cellMsgDialogOpenErrorCode,
+    // cellFsGetFreeSize, sys_crash_dump_set_user_log_area,
+    // sceNpTrophyGetRequiredDiskSpace.
+    {
+        PpuState st; st.lr = 0x5000;
+        const auto* stub = guest::services::find_service_stub(0x10900);
+        check(stub != nullptr, "net free ctx stub bound");
+        if (stub) stub->call(kernel, st, memory);
+        check(static_cast<std::int64_t>(st.gpr[3]) == 0,
+              "sys_net_free_thread_context ok");
+    }
+    {
+        PpuState st; st.lr = 0x5000; st.gpr[3] = 0x80010006;
+        const auto* stub = guest::services::find_service_stub(0x10920);
+        check(stub != nullptr, "msg dialog stub bound");
+        if (stub) stub->call(kernel, st, memory);
+        check(static_cast<std::int64_t>(st.gpr[3]) == 0,
+              "cellMsgDialogOpenErrorCode ok");
+    }
+    {
+        const std::uint64_t path = 0x22000;
+        std::memcpy(memory.data(path), "/dev_hdd0", 10);
+        guest_store(memory, 0x22100, 0, 4);
+        guest_store(memory, 0x22108, 0, 8);
+        PpuState st; st.lr = 0x5000;
+        st.gpr[3] = path; st.gpr[4] = 0x22100; st.gpr[5] = 0x22108;
+        const auto* stub = guest::services::find_service_stub(0x10940);
+        check(stub != nullptr, "free size stub bound");
+        if (stub) stub->call(kernel, st, memory);
+        check(static_cast<std::int64_t>(st.gpr[3]) == 0,
+              "cellFsGetFreeSize ok");
+        check(guest_load(memory, 0x22100, 4).value_or(0) == 4096,
+              "cellFsGetFreeSize block size");
+        check(guest_load(memory, 0x22108, 8).value_or(0) > 0,
+              "cellFsGetFreeSize block count");
+        PpuState bad; bad.lr = 0x5000;
+        const auto* stub2 = guest::services::find_service_stub(0x10940);
+        if (stub2) stub2->call(kernel, bad, memory);
+        check(static_cast<std::uint32_t>(bad.gpr[3]) == 0x80010002u,
+              "cellFsGetFreeSize null einval");
+    }
+    {
+        PpuState st; st.lr = 0x5000; st.gpr[3] = 0x22200; st.gpr[4] = 4096;
+        const auto* stub = guest::services::find_service_stub(0x10960);
+        check(stub != nullptr, "crash dump stub bound");
+        if (stub) stub->call(kernel, st, memory);
+        check(static_cast<std::int64_t>(st.gpr[3]) == 0,
+              "sys_crash_dump_set_user_log_area ok");
+    }
+    {
+        guest_store(memory, 0x22300, 12345, 8);
+        PpuState st; st.lr = 0x5000;
+        st.gpr[3] = 1; st.gpr[4] = 1; st.gpr[5] = 0x22300;
+        const auto* stub = guest::services::find_service_stub(0x10980);
+        check(stub != nullptr, "trophy space stub bound");
+        if (stub) stub->call(kernel, st, memory);
+        check(static_cast<std::int64_t>(st.gpr[3]) == 0,
+              "sceNpTrophyGetRequiredDiskSpace ok");
+        check(guest_load(memory, 0x22300, 8).value_or(1) == 0,
+              "trophy required space zero");
+    }
+
+
+    {
+        PpuState st; st.lr = 0x5000; st.gpr[3] = 0x22400; st.gpr[4] = 0;
+        const auto* stub = guest::services::find_service_stub(0x109A0);
+        check(stub != nullptr, "flip command stub bound");
+        if (stub) stub->call(kernel, st, memory);
+        check(static_cast<std::int64_t>(st.gpr[3]) == 0,
+              "_cellGcmSetFlipCommand ok");
+    }
+
+
     PpuState unknown;
     unknown.gpr[11] = 4242;
     guest::services::handle_syscall(kernel, unknown, memory);
@@ -1960,6 +2035,48 @@ class BootServicesTest(unittest.TestCase):
             "num_func": 6,
             "func_nids": [0xF52639EA, 0x3A5D726A, 0xB7A45CAF, 0x70ACEC67, 0xDB9819F3, 0xB0A1F8C6],
             "func_entries": [0x103E0, 0x10420, 0x10440, 0x10460, 0x10480, 0x10760],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "sys_net",
+            "num_func": 1,
+            "func_nids": [0xFDB8F926],
+            "func_entries": [0x10900],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "cellSysutil",
+            "num_func": 1,
+            "func_nids": [0x3E22CB4B],
+            "func_entries": [0x10920],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "sys_fs",
+            "num_func": 1,
+            "func_nids": [0xAA3B4BCD],
+            "func_entries": [0x10940],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "sys_crashdump",
+            "num_func": 1,
+            "func_nids": [0xB20F87B3],
+            "func_entries": [0x10960],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "sceNpTrophy",
+            "num_func": 1,
+            "func_nids": [0x370136FE],
+            "func_entries": [0x10980],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "cellGcmSys",
+            "num_func": 1,
+            "func_nids": [0x21397818],
+            "func_entries": [0x109A0],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }]

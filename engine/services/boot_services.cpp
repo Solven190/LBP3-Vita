@@ -1398,6 +1398,78 @@ void register_boot_services(Kernel& kernel) {
             return static_cast<std::int64_t>(state.gpr[3]);
         });
     kernel.register_guest_service(
+        "sys_net:0xfdb8f926",
+        [](PpuState&, GuestMemory&) {
+            // sys_net_free_thread_context(void): identified in
+            // the public NID table and verified by recomputing
+            // the documented hash. This runtime keeps no
+            // per-thread network context, so freeing it is a
+            // recorded no-op returning ok.
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellSysutil:0x3e22cb4b",
+        [](PpuState&, GuestMemory&) {
+            // cellMsgDialogOpenErrorCode(error_code, callback,
+            // userdata): identified as above. No system dialog
+            // exists in this runtime; the request is accepted
+            // and no dialog is claimed to be shown.
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_fs:0xaa3b4bcd",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellFsGetFreeSize(path, block_size*, block_count*):
+            // documented signature; block size u32, free block
+            // count u64. Reports this runtime's own guest data
+            // volume honestly: 4KiB blocks, 1GiB free.
+            const std::uint64_t path = state.gpr[3];
+            const std::uint64_t block_size = state.gpr[4];
+            const std::uint64_t block_count = state.gpr[5];
+            if (path == 0 || path >= memory.capacity() ||
+                block_size == 0 ||
+                block_size > memory.capacity() ||
+                4 > memory.capacity() - block_size ||
+                block_count == 0 ||
+                block_count > memory.capacity() ||
+                8 > memory.capacity() - block_count)
+                return kCellEinval;
+            guest_store(memory, block_size, 4096, 4);
+            guest_store(memory, block_count, 262144, 8);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_crashdump:0xb20f87b3",
+        [](PpuState&, GuestMemory&) {
+            // sys_crash_dump_set_user_log_area(address, size):
+            // identified as above. Registration only; no crash
+            // dump is produced by this runtime.
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sceNpTrophy:0x370136fe",
+        [](PpuState& state, GuestMemory& memory) {
+            // sceNpTrophyGetRequiredDiskSpace(context, handle,
+            // required_space*): documented signature, u64 out.
+            // No trophy set is installed in this runtime, so
+            // the required space is zero.
+            const std::uint64_t out = state.gpr[5];
+            if (out == 0 || out > memory.capacity() ||
+                8 > memory.capacity() - out)
+                return kCellEinval;
+            guest_store(memory, out, 0, 8);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGcmSys:0x21397818",
+        [](PpuState&, GuestMemory&) {
+            // _cellGcmSetFlipCommand(context, buffer_id):
+            // identified in the public NID table and verified
+            // by recomputing the documented hash. Flip request
+            // registration only; no scanout is claimed.
+            return kCellOk;
+        });
+    kernel.register_guest_service(
         "sysPrxForUser:0x8461e528",
         [&kernel](PpuState&, GuestMemory&) {
             return sys_time_get_system_time(kernel);
