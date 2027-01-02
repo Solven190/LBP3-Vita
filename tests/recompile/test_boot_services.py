@@ -1134,6 +1134,52 @@ int main() {
     check(static_cast<std::int64_t>(fs_open.gpr[3]) < 0,
           "cellFsOpen null refused");
 
+    // cellFsLseek(fd, offset, whence, pos) and
+    // cellFsRead(fd, buf, nbytes, nread): identified by
+    // recomputing the documented NID hash. Seek to one byte
+    // before end of the two-byte fixture, then read past end:
+    // one byte read, position reported.
+    {
+        std::memcpy(memory.data(0x28A00), "/guest.txt", 11);
+        fs_open.gpr[3] = 0x28A00;
+        if (fs_open_stub) fs_open_stub->call(kernel, fs_open, memory);
+    }
+    const std::uint64_t guest_fd =
+        guest_load(memory, 0x28B00, 4).value_or(0);
+    PpuState fs_seek;
+    const auto* fs_seek_stub =
+        guest::services::find_service_stub(0x10880);
+    check(fs_seek_stub != nullptr, "cellFsLseek stub bound");
+    fs_seek.gpr[3] = guest_fd;
+    fs_seek.gpr[4] = static_cast<std::uint64_t>(-1);
+    fs_seek.gpr[5] = 2;  // SEEK_END
+    fs_seek.gpr[6] = 0x28D00;
+    fs_seek.lr = 0x5000;
+    if (fs_seek_stub) fs_seek_stub->call(kernel, fs_seek, memory);
+    check(static_cast<std::int64_t>(fs_seek.gpr[3]) == 0,
+          "cellFsLseek ok");
+    check(guest_load(memory, 0x28D00, 8).value_or(99) == 1,
+          "cellFsLseek position");
+    PpuState fs_read;
+    const auto* fs_read_stub =
+        guest::services::find_service_stub(0x108A0);
+    check(fs_read_stub != nullptr, "cellFsRead stub bound");
+    fs_read.gpr[3] = guest_fd;
+    fs_read.gpr[4] = 0x28E00;
+    fs_read.gpr[5] = 8;
+    fs_read.gpr[6] = 0x28F00;
+    fs_read.lr = 0x5000;
+    if (fs_read_stub) fs_read_stub->call(kernel, fs_read, memory);
+    check(static_cast<std::int64_t>(fs_read.gpr[3]) == 0,
+          "cellFsRead ok");
+    check(guest_load(memory, 0x28F00, 8).value_or(99) == 1,
+          "cellFsRead nread");
+    check(memory.data(0x28E00)[0] == 'i', "cellFsRead byte");
+    fs_read.gpr[3] = 9999;
+    if (fs_read_stub) fs_read_stub->call(kernel, fs_read, memory);
+    check(static_cast<std::int64_t>(fs_read.gpr[3]) < 0,
+          "cellFsRead bad fd refused");
+
     // cellSysutilGetSystemParamInt(id, value): identified by
     // recomputing the documented NID hash. Id 0x111 is the
     // system language; English (US) is value 1. An unknown id
@@ -1883,9 +1929,9 @@ class BootServicesTest(unittest.TestCase):
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "sys_fs",
-            "num_func": 8,
-            "func_nids": [0x7DE6DCED, 0x718BF5F8, 0xB1840B53, 0xBA901FE6, 0x3F61245C, 0x5C74903D, 0xFF42DCC3, 0x2CB51F0D],
-            "func_entries": [0x104C0, 0x104E0, 0x10780, 0x107A0, 0x107C0, 0x107E0, 0x10800, 0x10820],
+            "num_func": 10,
+            "func_nids": [0x7DE6DCED, 0x718BF5F8, 0xB1840B53, 0xBA901FE6, 0x3F61245C, 0x5C74903D, 0xFF42DCC3, 0x2CB51F0D, 0xA397D042, 0x4D5FF8E2],
+            "func_entries": [0x104C0, 0x104E0, 0x10780, 0x107A0, 0x107C0, 0x107E0, 0x10800, 0x10820, 0x10880, 0x108A0],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {

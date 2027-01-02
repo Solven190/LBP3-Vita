@@ -1216,6 +1216,71 @@ void register_boot_services(Kernel& kernel) {
             return kCellOk;
         });
     kernel.register_guest_service(
+        "sys_fs:0xa397d042",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellFsLseek(fd, offset, whence, pos): identified
+            // by recomputing the documented NID hash. Whence
+            // 0/1/2 is set/current/end; the new position is
+            // written as u64 when pos is given. Unknown
+            // descriptor is CELL_EBADF, a negative resulting
+            // position or bad whence is CELL_EINVAL.
+            auto* file = kernel.find_guest_file(
+                static_cast<std::uint32_t>(state.gpr[3]));
+            if (!file) return kCellEbadf;
+            const auto offset =
+                static_cast<std::int64_t>(state.gpr[4]);
+            std::int64_t base = 0;
+            if (state.gpr[5] == 0) base = 0;
+            else if (state.gpr[5] == 1)
+                base = static_cast<std::int64_t>(file->offset);
+            else if (state.gpr[5] == 2)
+                base = static_cast<std::int64_t>(
+                    file->contents.size());
+            else return kCellEinval;
+            const std::int64_t pos = base + offset;
+            if (pos < 0) return kCellEinval;
+            file->offset = static_cast<std::uint64_t>(pos);
+            if (state.gpr[6] != 0 &&
+                !guest_store(memory, state.gpr[6],
+                             static_cast<std::uint64_t>(pos), 8))
+                return kCellEinval;
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_fs:0x4d5ff8e2",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellFsRead(fd, buf, nbytes, nread): identified
+            // by recomputing the documented NID hash. Copies
+            // at most the remaining bytes, advances the file
+            // offset, writes nread as u64 when given.
+            // Unknown descriptor is CELL_EBADF.
+            auto* file = kernel.find_guest_file(
+                static_cast<std::uint32_t>(state.gpr[3]));
+            if (!file) return kCellEbadf;
+            const std::uint64_t buf = state.gpr[4];
+            const std::uint64_t want = state.gpr[5];
+            const std::uint64_t avail =
+                file->offset < file->contents.size()
+                    ? file->contents.size() - file->offset
+                    : 0;
+            const std::uint64_t n = want < avail ? want : avail;
+            if (n > 0) {
+                if (buf == 0 || buf > memory.capacity() ||
+                    n > memory.capacity() - buf)
+                    return kCellEinval;
+                std::memcpy(
+                    memory.data(static_cast<std::size_t>(buf)),
+                    file->contents.data() +
+                        static_cast<std::size_t>(file->offset),
+                    static_cast<std::size_t>(n));
+            }
+            file->offset += n;
+            if (state.gpr[6] != 0 &&
+                !guest_store(memory, state.gpr[6], n, 8))
+                return kCellEinval;
+            return kCellOk;
+        });
+    kernel.register_guest_service(
         "sceNp:0xad218faf",
         [](PpuState& state, GuestMemory& memory) {
             // sceNpDrmIsAvailable(klicensee, path):
