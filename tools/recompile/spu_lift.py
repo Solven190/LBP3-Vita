@@ -896,7 +896,7 @@ def _emit(instr, targets, block=()):
         elif m in ("lqa", "stqa"):
             ea = f"0x{ops['disp'] & 0xFFFFFFFF:08x}u"
         else:
-            ea = f"0x{ops['target']:08x}u"
+            ea = f"0x{ops['target'] & 0xFFFFFFFF:08x}u"
         if m.startswith("l"):
             return [f"{{ auto v = spu_load_quadword(store, {ea});",
                     f"  if (!v) {{ s.trap(0x{instr.address:x}, "
@@ -930,10 +930,10 @@ def _emit(instr, targets, block=()):
                 f"  {rt}[0] = *v;",
                 f"  {rt}[1] = {rt}[2] = {rt}[3] = 0; }}"]
     if m in ("br", "bra", "brsl", "brasl"):
-        target = ops["target"]
+        target = ops["target"] & 0xFFFFFFFF
         lines = []
         if m in ("brsl", "brasl"):
-            lines += [f"{rt}[0] = 0x{instr.address + 4:x}u;",
+            lines += [f"{rt}[0] = 0x{(instr.address + 4) & 0xFFFFFFFF:x}u;",
                       f"{rt}[1] = {rt}[2] = {rt}[3] = 0;"]
         lines.append(f"goto L_{target:x};" if target in targets
                      else f"s.pc = 0x{target:x}u; return;")
@@ -943,7 +943,7 @@ def _emit(instr, targets, block=()):
         # brhz/brhnz test halfword element 1, the low half of
         # that word. The condition is read before either path
         # runs, so overwriting the register on a path is safe.
-        target = ops["target"]
+        target = ops["target"] & 0xFFFFFFFF
         tested = (f"{rt}[0]" if m in ("brz", "brnz")
                   else f"({rt}[0] & 0xFFFFu)")
         cond = (f"{tested} == 0" if m in ("brz", "brhz")
@@ -957,14 +957,15 @@ def _emit(instr, targets, block=()):
         # to the address it held.
         lines = [f"{{ std::uint32_t target = {_reg(ops['ra'])}[0] & ~3u;"]
         if m == "bisl":
-            lines += [f"  {rt}[0] = 0x{instr.address + 4:x}u;",
+            lines += [f"  {rt}[0] = 0x{(instr.address + 4) & 0xFFFFFFFF:x}u;",
                       f"  {rt}[1] = {rt}[2] = {rt}[3] = 0;"]
         # An indirect target inside the block resumes there, so
         # call and return work within one lifted chunk; anything
         # else sets pc and returns for the caller to dispatch.
         lines.append("  switch (target) {")
         for address in sorted(block):
-            lines.append(f"  case 0x{address:x}u: goto L_{address:x};")
+            lines.append(f"  case 0x{address & 0xFFFFFFFF:x}u: "
+                         f"goto L_{address:x};")
         lines += ["  default: s.pc = target; return; } }"]
         return lines
 
@@ -986,9 +987,10 @@ def lift_block(words, base_address, function_name, standalone=True):
         except UnknownInstruction:
             continue
         if instr.mnemonic in ("br", "bra", "brsl", "brasl",
-                              "brz", "brnz", "brhz", "brhnz") and \
-                instr.ops["target"] in block:
-            targets.add(instr.ops["target"])
+                              "brz", "brnz", "brhz", "brhnz"):
+            target = instr.ops["target"] & 0xFFFFFFFF
+            if target in block:
+                targets.add(target)
         if instr.mnemonic in ("bi", "bisl"):
             targets |= block
     out = []
@@ -1026,7 +1028,7 @@ def lift_block(words, base_address, function_name, standalone=True):
         for line in _emit(instr, targets, block):
             out.append(f"    {line}")
     end = base_address + 4 * len(words)
-    out += [f"    s.pc = 0x{end:x}u;", "}"]
+    out += [f"    s.pc = 0x{end & 0xFFFFFFFF:x}u;", "}"]
     if standalone:
         out += ["", "} // namespace lbp3::spu"]
     out.append("")

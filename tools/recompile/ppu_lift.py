@@ -190,7 +190,7 @@ def _emit(instr, targets):
         # System call: number in r11, dispatched through the
         # handler the dispatcher installs; without a bound kernel
         # it traps by name instead of guessing a result.
-        return [f"s.pc = 0x{instr.address:x};",
+        return [f"s.pc = 0x{instr.address & 0xFFFFFFFF:x};",
                 "if (s.syscall_handler) {",
                 "    s.syscall_handler(s, memory);",
                 "} else {",
@@ -1323,9 +1323,11 @@ def _emit(instr, targets):
         return [f"s.set_cr_bit({ops['bo']}, {expr});"]
 
     if m in ("b", "bl", "bc"):
-        target = ops["li"]
+        # The target may be negative (below the image base,
+        # or absolute); wrap it to the 32-bit guest address.
+        target = ops["li"] & 0xFFFFFFFF
         if ops.get("lk"):
-            lines.append(f"s.lr = 0x{instr.address + 4:x};")
+            lines.append(f"s.lr = 0x{(instr.address + 4) & 0xFFFFFFFF:x};")
         jump = (f"goto L_{target:x};" if target in targets
                 else f"s.pc = 0x{target:x}; return;")
         if m == "bc":
@@ -1338,7 +1340,7 @@ def _emit(instr, targets):
 
     if m in ("blr", "bclr", "bcctr"):
         if ops.get("lk"):
-            lines.append(f"s.lr = 0x{instr.address + 4:x};")
+            lines.append(f"s.lr = 0x{(instr.address + 4) & 0xFFFFFFFF:x};")
         dest = "s.lr" if m in ("blr", "bclr") else "s.ctr"
         jump = f"s.pc = {dest}; return;"
         if m == "blr":
@@ -1366,9 +1368,10 @@ def lift_block(words, base_address, function_name, standalone=True,
             instr = decode(word, base_address + 4 * i)
         except UnknownInstruction:
             continue
-        if instr.mnemonic in ("b", "bl", "bc") and \
-                instr.ops["li"] in block and instr.ops["li"] not in external:
-            targets.add(instr.ops["li"])
+        if instr.mnemonic in ("b", "bl", "bc"):
+            target = instr.ops["li"] & 0xFFFFFFFF
+            if target in block and target not in external:
+                targets.add(target)
     out = []
     if standalone:
         out += [
@@ -1397,7 +1400,7 @@ def lift_block(words, base_address, function_name, standalone=True,
         for line in _emit(instr, targets):
             out.append(f"    {line}")
     end = base_address + 4 * len(words)
-    out += [f"    s.pc = 0x{end:x};", "}"]
+    out += [f"    s.pc = 0x{end & 0xFFFFFFFF:x};", "}"]
     if standalone:
         out += ["", "} // namespace lbp3::guest"]
     out.append("")
