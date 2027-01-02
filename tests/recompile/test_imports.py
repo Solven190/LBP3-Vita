@@ -120,6 +120,7 @@ int main() {{
              os.path.join(engine, "guest", "guest_memory.cpp"),
              os.path.join(engine, "kernel", "kernel.cpp"),
              os.path.join(engine, "kernel", "log.cpp"),
+             os.path.join(engine, "services", "boot_services.cpp"),
              "-o", exe], check=True, capture_output=True, text=True)
         return subprocess.run([exe], check=True, capture_output=True,
                               text=True).stdout

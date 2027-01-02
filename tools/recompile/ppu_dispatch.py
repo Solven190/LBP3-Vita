@@ -57,6 +57,7 @@ def lift_program(words, base, entry_points, dispatch_name="dispatch",
     ]
     if imports is not None:
         out.append('#include "services/service_stubs.hpp"')
+        out.append('#include "services/boot_services.hpp"')
     out += [
         "",
         "namespace lbp3::guest {",
@@ -104,6 +105,13 @@ def lift_program(words, base, entry_points, dispatch_name="dispatch",
             f"void {dispatch_name}(PpuState& s, GuestMemory& memory,",
             "                     std::uint64_t max_steps = 1000000) {",
         ]
+    if imports is not None:
+        out += [
+            "    s.syscall_handler = [&kernel](PpuState& state,",
+            "                                  GuestMemory& mem) {",
+            "        services::handle_syscall(kernel, state, mem);",
+            "    };",
+        ]
     out += [
         "    for (std::uint64_t step = 0; step < max_steps; ++step) {",
         "        if (s.trapped || s.pc == 0) return;",
@@ -117,7 +125,7 @@ def lift_program(words, base, entry_points, dispatch_name="dispatch",
         out += [
             "            if (const auto* stub =",
             "                    services::find_service_stub(s.pc)) {",
-            "                stub->call(kernel, s);",
+            "                stub->call(kernel, s, memory);",
             "                break;",
             "            }",
         ]

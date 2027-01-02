@@ -42,4 +42,18 @@ int Kernel::call_service(const std::string& name) {
     return found->second();
 }
 
+void Kernel::register_guest_service(const std::string& name,
+                                    GuestService handler) {
+    guest_services_[name] = std::move(handler);
+}
+
+int Kernel::call_service(const std::string& name, PpuState& state,
+                         GuestMemory& memory) {
+    const auto found = guest_services_.find(name);
+    if (found != guest_services_.end()) {
+        return found->second(state, memory);
+    }
+    return call_service(name);
+}
+
 } // namespace lbp3

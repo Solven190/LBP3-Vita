@@ -12,6 +12,7 @@ add_library(lbp3-runtime
   kernel/log.cpp
   platform/linux/linux_platform.cpp
   runtime.cpp
+  services/boot_services.cpp
   services/files.cpp
   spu/spu_dma.cpp
 )

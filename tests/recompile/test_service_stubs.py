@@ -72,6 +72,7 @@ int main() {{
     lbp3::Counters counters;
     lbp3::Kernel kernel(platform, log, counters);
     lbp3::PpuState state;
+    lbp3::GuestMemory memory(1u << 20);
     state.lr = 0x20000;
 {body}
     std::printf("r3=%lld pc=%llu trapped=%d refusals=%llu\\n",
@@ -133,7 +134,7 @@ class ServiceStubTests(unittest.TestCase):
         lbp3::guest::services::find_service_stub(0x10100);
     std::printf("found=%d unsupported=%zu\\n", stub != nullptr ? 1 : 0,
                 lbp3::guest::services::kUnsupportedImportCount);
-    if (stub != nullptr) stub->call(kernel, state);
+    if (stub != nullptr) stub->call(kernel, state, memory);
 """)
         self.assertIn("found=1 unsupported=2", out)
         self.assertIn("r3=7 pc=131072 trapped=0 refusals=0", out)
@@ -145,7 +146,7 @@ class ServiceStubTests(unittest.TestCase):
         out = run_generated(result, """
     const auto* stub =
         lbp3::guest::services::find_service_stub(0x10100);
-    if (stub != nullptr) stub->call(kernel, state);
+    if (stub != nullptr) stub->call(kernel, state, memory);
 """)
         self.assertIn("r3=-1 pc=131072 trapped=0 refusals=1", out)
         self.assertIn(
@@ -160,7 +161,7 @@ class ServiceStubTests(unittest.TestCase):
         out = run_generated(result, """
     const auto* stub =
         lbp3::guest::services::find_service_stub(0x10400);
-    if (stub != nullptr) stub->call(kernel, state);
+    if (stub != nullptr) stub->call(kernel, state, memory);
 """)
         self.assertIn("r3=-1 pc=131072 trapped=0 refusals=1", out)
         self.assertIn(
@@ -203,7 +204,7 @@ class ServiceStubTests(unittest.TestCase):
                 first != nullptr && second != nullptr &&
                         first->call == second->call
                     ? 1 : 0);
-    if (second != nullptr) second->call(kernel, state);
+    if (second != nullptr) second->call(kernel, state, memory);
 """)
         self.assertIn("same=1", out)
         self.assertIn("r3=-1 pc=131072 trapped=0 refusals=1", out)

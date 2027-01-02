@@ -187,10 +187,17 @@ def _emit(instr, targets):
     if m == "nop":
         return ["// nop"]
     if m == "sc":
-        # System call: service dispatch is not modelled yet, so the
-        # lifted stub traps by name instead of guessing a result.
-        return [f"s.trap_named(0x{instr.address:x}, "
-                f"0x{instr.word:08x}, \"syscall\");", "return;"]
+        # System call: number in r11, dispatched through the
+        # handler the dispatcher installs; without a bound kernel
+        # it traps by name instead of guessing a result.
+        return [f"s.pc = 0x{instr.address:x};",
+                "if (s.syscall_handler) {",
+                "    s.syscall_handler(s, memory);",
+                "} else {",
+                f"    s.trap_named(0x{instr.address:x}, "
+                f"0x{instr.word:08x}, \"syscall\");",
+                "    return;",
+                "}"]
     if m == "addi":
         return [f"{rt} = {_src_ra(ops)} + {ops['si']};"]
     if m == "addis":

@@ -107,9 +107,10 @@ def _generate_source(stubs, bindings, unsupported):
     ]
     for stub in stubs:
         out += [
-            f"int {stub['symbol']}(Kernel& kernel, PpuState& state) {{",
+            f"int {stub['symbol']}(Kernel& kernel, PpuState& state,"
+            " GuestMemory& memory) {",
             "    const int result = kernel.call_service("
-            f"{_cpp_string(stub['service'])});",
+            f"{_cpp_string(stub['service'])}, state, memory);",
             "    state.gpr[3] = static_cast<std::uint64_t>(",
             "        static_cast<std::int64_t>(result));",
             "    state.pc = state.lr;",

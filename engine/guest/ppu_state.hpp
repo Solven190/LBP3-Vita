@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <optional>
 
@@ -49,6 +50,11 @@ struct PpuState {
     std::uint64_t lr = 0;
     std::uint64_t ctr = 0;
     std::uint64_t pc = 0;
+
+    // Installed by the dispatcher: lifted sc instructions call this
+    // with the syscall number in gpr[11]. Empty means no kernel is
+    // bound and sc traps by name instead of guessing a result.
+    std::function<void(PpuState&, GuestMemory&)> syscall_handler;
 
     // Set by lifted code when it cannot continue: an instruction the
     // lifter did not know, or a guest address outside the arena.
