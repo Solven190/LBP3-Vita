@@ -151,6 +151,40 @@ class PpuMulTests(unittest.TestCase):
         self.assertEqual(int(got["gpr6"]), 0)
         self.assertEqual(int(got["cr0"]), 0)
 
+    def test_64bit_multiply_divide_family(self):
+        for xo, name in ((9, "mulhdu"), (73, "mulhd"),
+                         (233, "mulld"), (457, "divdu"),
+                         (489, "divd")):
+            self.assertEqual(decode(x(xo, 5, 3, 4), BASE).mnemonic,
+                             name)
+            with self.assertRaises(UnknownInstruction):
+                decode(x(xo + 512, 5, 3, 4), BASE)  # OE form
+        gpr = [0] * 16
+        gpr[3] = (-3) & MASK
+        gpr[4] = 7
+        words = [x(233, 5, 3, 4),    # mulld -21
+                 x(73, 6, 3, 4),     # mulhd high of -21 = -1
+                 x(9, 7, 3, 4),      # mulhdu high of (2^64-3)*7
+                 x(489, 8, 3, 4),    # divd -3/7 = 0
+                 x(457, 9, 4, 3),    # divdu 7 / (2^64-3) = 0
+                 BLR]
+        got, tail = self.run_words(words, gpr)
+        self.assertIn("trapped=0", tail)
+        self.assertEqual(int(got["gpr5"]), (-21) & MASK)
+        self.assertEqual(int(got["gpr6"]), MASK)
+        self.assertEqual(int(got["gpr7"]),
+                         (((1 << 64) - 3) * 7) >> 64)
+        self.assertEqual(int(got["gpr8"]), 0)
+        # Division by zero and INT64_MIN / -1 trap by name.
+        for words in ([x(489, 5, 3, 0), BLR],
+                      [x(457, 5, 3, 0), BLR]):
+            got, tail = self.run_words(words, gpr)
+            self.assertIn("trapped=1", tail)
+        gpr[3] = 1 << 63
+        gpr[4] = MASK
+        got, tail = self.run_words([x(489, 5, 3, 4), BLR], gpr)
+        self.assertIn("trapped=1", tail)
+
 
 if __name__ == "__main__":
     unittest.main()

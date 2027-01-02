@@ -162,6 +162,46 @@ def reference(words, vr_bits, memory):
                     vr[o["vrt"]][j] = bits(fma(a, c, b))
                 else:
                     vr[o["vrt"]][j] = bits(-fma(a, c, -b))
+        elif m in ("vmaxfp", "vminfp"):
+            for j in range(4):
+                a = from_bits(vr[o["vra"]][j])
+                b = from_bits(vr[o["vrb"]][j])
+                take_a = a > b if m == "vmaxfp" else a < b
+                vr[o["vrt"]][j] = vr[o["vra"]][j] if take_a \
+                    else vr[o["vrb"]][j]
+        elif m in ("vrefp", "vrsqrtefp", "vexptefp", "vlogefp",
+                   "vrfin", "vrfiz", "vrfip", "vrfim"):
+            # Estimates modelled exact, a documented divergence
+            # inside the hardware estimate bound.
+            for j in range(4):
+                a = from_bits(vr[o["vrb"]][j])
+                try:
+                    if m == "vrefp":
+                        r = math.copysign(math.inf, a) if a == 0 \
+                            else 1.0 / a
+                    elif m == "vrsqrtefp":
+                        r = (math.copysign(math.inf, a) if a == 0
+                             else 1.0 / math.sqrt(a) if a > 0
+                             else math.nan)
+                    elif m == "vexptefp":
+                        r = 2.0 ** a
+                    elif m == "vlogefp":
+                        r = (math.nan if a < 0 else
+                             -math.inf if a == 0 else math.log2(a))
+                    elif m == "vrfin":
+                        r = float(round(a)) if math.isfinite(a) else a
+                    elif m == "vrfiz":
+                        r = float(math.trunc(a)) if math.isfinite(a) \
+                            else a
+                    elif m == "vrfip":
+                        r = float(math.ceil(a)) if math.isfinite(a) \
+                            else a
+                    else:
+                        r = float(math.floor(a)) if math.isfinite(a) \
+                            else a
+                except OverflowError:
+                    r = math.inf
+                vr[o["vrt"]][j] = bits(f32(r))
         elif m == "vor":
             for j in range(4):
                 vr[o["vrt"]][j] = vr[o["vra"]][j] | vr[o["vrb"]][j]
@@ -259,14 +299,11 @@ class VmxTests(unittest.TestCase):
         ins = decode(vmaddfp(5, 6, 7, 8), BASE)
         self.assertEqual((ins.ops["vrt"], ins.ops["vra"],
                           ins.ops["vrb"], ins.ops["vrc"]), (5, 6, 7, 8))
-        # Integer vector arithmetic, permute/select, element load
-        # and VSCR moves are not decoded yet: unknown, named by
-        # address and word, never guessed.
-        for word in (vx(1, 2, 3, 0),            # vaddubm
-                     va_form(1, 2, 3, 4, 42),   # vsel
-                     va_form(1, 2, 3, 4, 43),   # vperm
-                     ls_x(1, 3, 4, 71),         # lvewx
-                     ls_x(1, 0, 0, 1540)):      # mfvscr
+        # Bounds compare and VSCR moves are not
+        # decoded yet: unknown, named by address and word, never
+        # guessed. Integer families live in test_vmx_int.py.
+        for word in (vx(1, 2, 3, 966),          # vcmpbfp
+                     vx(1, 0, 0, 1540)):        # mfvscr
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)
             self.assertEqual(ctx.exception.address, BASE + 8)
@@ -372,6 +409,44 @@ class VmxTests(unittest.TestCase):
         got, out = run_generated(words, vr_bits, bytes(72))
         self.assertIn("trapped=1", out)
         self.assertEqual(got["mem"], bytes(72).hex())
+
+    def test_max_min_float(self):
+        self.assertEqual(decode(vx(3, 1, 2, 1034), BASE).mnemonic,
+                         "vmaxfp")
+        self.assertEqual(decode(vx(3, 1, 2, 1098), BASE).mnemonic,
+                         "vminfp")
+        vr = [[0.0] * 4 for _ in range(16)]
+        vr[1] = [1.5, -2.0, math.nan, 3.0]
+        vr[2] = [1.0, -3.0, 4.0, math.nan]
+        words = [vx(3, 1, 2, 1034), vx(4, 1, 2, 1098), BLR]
+        got = self.compare(words, vr)
+        self.assertEqual(int(got["vr3_0"], 16), bits(1.5))
+        self.assertEqual(int(got["vr3_2"], 16), bits(4.0))
+        self.assertEqual(int(got["vr4_1"], 16), bits(-3.0))
+
+    def test_estimate_and_round_unary(self):
+        table = {266: "vrefp", 330: "vrsqrtefp", 394: "vexptefp",
+                 458: "vlogefp", 522: "vrfin", 586: "vrfiz",
+                 650: "vrfip", 714: "vrfim"}
+        for xo, name in table.items():
+            self.assertEqual(decode(vx(3, 0, 2, xo), BASE).mnemonic,
+                             name)
+        vr = [[0.0] * 4 for _ in range(16)]
+        vr[1] = [4.0, 0.5, -1.5, 2.5]
+        vr[2] = [0.0, math.inf, 1.0, -0.5]
+        words = [vx(3, 0, 1, 266),   # vrefp
+                 vx(4, 0, 1, 330),   # vrsqrtefp, NaN lane canon
+                 vx(5, 0, 1, 394),   # vexptefp
+                 vx(6, 0, 2, 458),   # vlogefp, -inf lane
+                 vx(7, 0, 1, 522),   # vrfin ties to even
+                 vx(8, 0, 1, 586),   # vrfiz
+                 vx(9, 0, 1, 650),   # vrfip
+                 vx(10, 0, 1, 714),  # vrfim
+                 BLR]
+        got = self.compare(words, vr)
+        self.assertEqual(int(got["vr3_0"], 16), bits(0.25))
+        self.assertEqual(int(got["vr7_3"], 16), bits(2.0))
+        self.assertEqual(int(got["vr9_2"], 16), bits(-1.0))
 
 
 if __name__ == "__main__":

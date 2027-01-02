@@ -11,6 +11,13 @@
 
 namespace lbp3 {
 
+#if defined(__GNUC__)
+#define LBP3_NOINLINE __attribute__((noinline))
+#else
+#define LBP3_NOINLINE
+#endif
+
+
 // State the recompiled PPU code runs against. One struct, no hidden
 // globals, so a lifted function is testable on its own.
 struct PpuState {
@@ -29,6 +36,13 @@ struct PpuState {
     // sync by the setters; CR logic instructions work on these.
     unsigned cr_bits[8] = {};
     bool xer_ca = false;
+    // VSCR SAT: sticky, set by a saturating vector instruction
+    // whose result clamped, cleared only by mtvscr.
+    bool vscr_sat = false;
+    // FPSCR as plain storage: exception summary bits are not
+    // recomputed and rounding modes do not change arithmetic yet.
+    std::uint32_t fpscr = 0;
+    std::uint32_t vrsave = 0;  // SPR 256, no hardware effect
     std::uint64_t time_base = 0;  // mftb counter, monotonic model
     bool reserve_valid = false;  // lwarx/ldarx reservation
     std::uint64_t reserve_address = 0;  // XER carry bit, carry/borrow family
@@ -43,11 +57,11 @@ struct PpuState {
     std::uint32_t trap_word = 0;
     const char* trap_reason = "";
 
-    void trap(std::uint64_t address, std::uint32_t word) {
+    LBP3_NOINLINE void trap(std::uint64_t address, std::uint32_t word) {
         trap_named(address, word, "instruction");
     }
 
-    void trap_named(std::uint64_t address, std::uint32_t word,
+    LBP3_NOINLINE void trap_named(std::uint64_t address, std::uint32_t word,
                     const char* reason) {
         trapped = true;
         trap_address = address;
@@ -56,20 +70,20 @@ struct PpuState {
         pc = address;
     }
 
-    void sync_cr_bits(int field) {
+    LBP3_NOINLINE void sync_cr_bits(int field) {
         cr_bits[field] = cr[field] < 0 ? 8u
                          : cr[field] == 1 ? 4u
                          : cr[field] == 0 ? 2u : 1u;
     }
-    void set_cr(int field, std::int64_t a, std::int64_t b) {
+    LBP3_NOINLINE void set_cr(int field, std::int64_t a, std::int64_t b) {
         cr[field] = (a < b) ? -1 : (a > b) ? 1 : 0;
         sync_cr_bits(field);
     }
-    void set_cr_unsigned(int field, std::uint64_t a, std::uint64_t b) {
+    LBP3_NOINLINE void set_cr_unsigned(int field, std::uint64_t a, std::uint64_t b) {
         cr[field] = (a < b) ? -1 : (a > b) ? 1 : 0;
         sync_cr_bits(field);
     }
-    void set_cr_float(int field, double a, double b) {
+    LBP3_NOINLINE void set_cr_float(int field, double a, double b) {
         cr[field] = (std::isnan(a) || std::isnan(b)) ? 2
                     : (a < b) ? -1 : (a > b) ? 1 : 0;
         sync_cr_bits(field);
@@ -86,20 +100,84 @@ struct PpuState {
                       : bits == 2 ? 0 : 2;
     }
     // Record form: CR0 from a 64-bit result against zero.
-    void record(std::uint64_t value) {
+    LBP3_NOINLINE void record(std::uint64_t value) {
         set_cr(0, static_cast<std::int64_t>(value), 0);
     }
     // Record form of a 32-bit instruction: CR0 from the low word.
-    void record32(std::uint64_t value) {
+    LBP3_NOINLINE void record32(std::uint64_t value) {
         set_cr(0, static_cast<std::int64_t>(
                       static_cast<std::int32_t>(value)),
                0);
     }
 };
 
+// Shared helpers for lifted code. They are not inlined: one copy
+// per translation unit instead of the same bounds, endian and
+// carry code at every instruction, which keeps recompiled code
+// inside its size budget. Portable C++20 only; 32-bit ARM has no
+// __int128.
+struct CarryResult {
+    std::uint64_t value;
+    bool carry;
+};
+
+LBP3_NOINLINE inline CarryResult add_carry(std::uint64_t a,
+                                           std::uint64_t b) {
+    std::uint64_t value = a + b;
+    return {value, value < a};
+}
+
+LBP3_NOINLINE inline CarryResult add_carry(std::uint64_t a,
+                                           std::uint64_t b,
+                                           std::uint64_t c) {
+    CarryResult first = add_carry(a, b);
+    CarryResult second = add_carry(first.value, c);
+    return {second.value, first.carry || second.carry};
+}
+
+// High 64 bits of a 64x64 multiply, from 32-bit halves.
+LBP3_NOINLINE inline std::uint64_t mulhi_u64(std::uint64_t a,
+                                             std::uint64_t b) {
+    std::uint64_t a_lo = static_cast<std::uint32_t>(a);
+    std::uint64_t a_hi = a >> 32;
+    std::uint64_t b_lo = static_cast<std::uint32_t>(b);
+    std::uint64_t b_hi = b >> 32;
+    std::uint64_t mid = a_hi * b_lo + ((a_lo * b_lo) >> 32);
+    std::uint64_t mid2 = a_lo * b_hi + static_cast<std::uint32_t>(mid);
+    return a_hi * b_hi + (mid >> 32) + (mid2 >> 32);
+}
+
+LBP3_NOINLINE inline std::uint64_t mulhi_s64(std::uint64_t a,
+                                             std::uint64_t b) {
+    std::uint64_t hi = mulhi_u64(a, b);
+    if (static_cast<std::int64_t>(a) < 0) hi -= b;
+    if (static_cast<std::int64_t>(b) < 0) hi -= a;
+    return hi;
+}
+
+// Whole-vector bit shift (vsl/vsr): count is the low three bits
+// of the last byte of the count vector, already extracted.
+LBP3_NOINLINE inline std::array<std::uint32_t, 4> vector_shift_bits(
+    const std::uint32_t (&lanes)[4], unsigned count, bool left) {
+    std::array<std::uint32_t, 4> out = {0, 0, 0, 0};
+    if (count == 0) {
+        for (int lane = 0; lane < 4; ++lane) out[lane] = lanes[lane];
+        return out;
+    }
+    for (int lane = 0; lane < 4; ++lane) {
+        std::uint32_t carry = 0;
+        if (left && lane < 3) carry = lanes[lane + 1] >> (32 - count);
+        if (!left && lane > 0) carry = lanes[lane - 1] << (32 - count);
+        out[lane] = left ? (lanes[lane] << count) | carry
+                         : (lanes[lane] >> count) | carry;
+    }
+    return out;
+}
+
 // Big-endian guest loads and stores. The guest address is the arena
 // offset; anything outside returns nothing and the caller traps.
-inline std::optional<std::uint64_t> guest_load(const GuestMemory& memory,
+LBP3_NOINLINE inline std::optional<std::uint64_t> guest_load(
+    const GuestMemory& memory,
                                                std::uint64_t address,
                                                int bytes) {
     if (address > memory.capacity() ||
@@ -114,7 +192,7 @@ inline std::optional<std::uint64_t> guest_load(const GuestMemory& memory,
     return value;
 }
 
-inline bool guest_store(GuestMemory& memory, std::uint64_t address,
+LBP3_NOINLINE inline bool guest_store(GuestMemory& memory, std::uint64_t address,
                         std::uint64_t value, int bytes) {
     if (address > memory.capacity() ||
         static_cast<std::uint64_t>(bytes) > memory.capacity() - address) {
@@ -132,7 +210,7 @@ inline bool guest_store(GuestMemory& memory, std::uint64_t address,
 // address is aligned down to 16 bytes, as documented: the low
 // four bits are ignored. Bounds are checked for the whole
 // quadword first, so a failed access changes nothing.
-inline std::optional<std::array<std::uint32_t, 4>>
+LBP3_NOINLINE inline std::optional<std::array<std::uint32_t, 4>>
 guest_load_vector(const GuestMemory& memory, std::uint64_t address) {
     address &= ~std::uint64_t{15};
     if (address > memory.capacity() ||
@@ -147,7 +225,7 @@ guest_load_vector(const GuestMemory& memory, std::uint64_t address) {
     return lanes;
 }
 
-inline bool guest_store_vector(
+LBP3_NOINLINE inline bool guest_store_vector(
     GuestMemory& memory, std::uint64_t address,
     const std::uint32_t (&lanes)[4]) {
     address &= ~std::uint64_t{15};

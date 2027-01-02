@@ -34,11 +34,25 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   and `vor`, which is also the register move (`vmr`). Vector
   registers hold lane bits, so load, store and move preserve NaN
   payloads exactly; an arithmetic NaN payload is host-defined.
-  The neighbouring rotate forms
-  (`rlwimi`, `rlwnm`), floating-point update forms, fused
-  scalar multiply-add, FPSCR moves, integer vector arithmetic,
-  permute/select, vector element load/store and VSCR moves are
-  not decoded yet; the
+  Evidence from the real executable then added, in the order
+  discovery stopped on each family: integer VMX (splat immediate
+  and register, fixed/float conversion with saturation setting
+  the modelled VSCR SAT bit, max/min, `vsel`/`vperm`/`vsldoi`,
+  logic, element and whole-vector shift/rotate, merge, pack,
+  add/subtract modulo/saturating/carry, multiply even/odd, the
+  VA multiply-add and multiply-sum forms, compares with the
+  dotted form setting CR6, and float max/min, estimate and
+  rounding unary forms; estimates are modelled exact, a
+  documented divergence inside the estimate bound), Cell
+  left/right partial quadword and element load/store with
+  `lvsl`/`lvsr` shift controls, the indexed load/store family
+  including floating-point forms and `stfiwx`, scalar
+  `fsqrt`/`fsqrts`/`fres`/`frsqrte`, 64-bit multiply/divide
+  (undefined divisions trap by name), doubleword register
+  shifts with the documented seven-bit count, one-field CR
+  moves `mfocrf`/`mtocrf`, `mcrf`, the VRSAVE SPR as plain
+  storage, FPSCR moves against plain FPSCR storage (exception
+  bits and rounding modes not modelled), and `fnabs`. The
   floating-point record form traps by name (`fpscr_record`)
   because CR1 comes from FPSCR, which is not modelled yet. An unknown
   encoding raises `UnknownInstruction` naming its address and word;
@@ -68,14 +82,21 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   direct and conditional tail calls and shared tails are tested
   synthetically against a reference interpreter. Out-of-range or
   misaligned targets, unknown instructions, code falling off the
-  image end and overlapping functions are named errors; indirect
-  targets are recorded, never guessed. A single branch to unknown
+  image end are named errors; indirect
+  targets are recorded, never guessed. Falling through into
+  another seed is a tail call to it, a cold block may sit after
+  other functions so extents overlap in range while reachable
+  sets stay disjoint, and a branch into another function's
+  middle shares its tail chunk. A single branch to unknown
   code still merges it into the caller, because no evidence
   separates an internal label from a tail call there.
 - `ppu_dispatch.py` — generates the lifted chunks and a `pc`
   dispatcher. Every evidence address inside a function (seed,
   direct labels, call resume sites) dispatches, so returns and
-  indirect branches to known entries work. An address with no
+  indirect branches to known entries work. Each chunk lifts
+  only to the next chunk boundary or the end of its contiguous
+  reachable run, then sets `pc` there, so shared tails exist
+  once and code is never duplicated per function. An address with no
   chunk traps by name (`unknown_pc`), as does the step limit.
   With PRX import stubs given, the dispatcher also takes the
   runtime kernel and pc arriving at a bound import entry calls

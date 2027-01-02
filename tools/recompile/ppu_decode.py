@@ -97,14 +97,14 @@ _FP_D_FORM = {48: "lfs", 50: "lfd", 52: "stfs", 54: "stfd"}
 # Floating-point A-form under opcodes 59 (single) and 63 (double):
 # 5-bit xo -> mnemonic base. Fused multiply-add forms are not decoded
 # yet and stay unknown below.
-_FP_A_FORM = {18: "fdiv", 20: "fsub", 21: "fadd", 25: "fmul",
+_FP_A_FORM = {18: "fdiv", 20: "fsub", 21: "fadd", 22: "fsqrt",
+              24: "fres", 25: "fmul", 26: "frsqrte",
               28: "fmsub", 29: "fmadd", 30: "fnmsub", 31: "fnmadd", 23: "fsel"}
 
 # Floating-point X-form under opcode 63: 10-bit xo -> mnemonic.
-# FPSCR moves (mffs, mtfsf, mtfsb*) are not decoded yet.
 _FP_X_FORM = {
     0: "fcmpu", 12: "frsp", 14: "fctiw", 15: "fctiwz", 32: "fcmpo",
-    40: "fneg", 72: "fmr", 264: "fabs",
+    40: "fneg", 72: "fmr", 136: "fnabs", 264: "fabs",
     814: "fctid", 815: "fctidz", 846: "fcfid",
 }
 
@@ -127,18 +127,103 @@ _CARRY_FORM = {10: "addc", 8: "subfc", 138: "adde", 136: "subfe",
 
 # VMX (AltiVec) core under opcode 4. VX-form: 11-bit xo -> mnemonic.
 # VMX has no plain single-precision multiply; vmaddfp is the
-# multiply, fused with its add. Integer vector arithmetic, permute
-# and select, and the other logical forms are not decoded yet.
-_VMX_VX_FORM = {10: "vaddfp", 74: "vsubfp", 1156: "vor"}
+# multiply, fused with its add. Integer families are added in the
+# order real code stops discovery on them; the rest stay unknown.
+_VMX_VX_FORM = {10: "vaddfp", 74: "vsubfp", 1156: "vor",
+                1034: "vmaxfp", 1098: "vminfp"}
+
+# VMX splat-immediate under opcode 4: signed 5-bit sim in the vra
+# field, vrb field encoded zero.
+_VMX_SPLAT_IMM = {780: "vspltisb", 844: "vspltish", 908: "vspltisw"}
+
+# VMX splat from a register element: uim index in the vra field
+# (4, 3 or 2 bits by element size, high bits zero), source vrb.
+_VMX_SPLAT_REG = {524: ("vspltb", 15), 588: ("vsplth", 7),
+                  652: ("vspltw", 3)}
+
+# VMX fixed/float conversion: 5-bit scale uim in the vra field,
+# source vrb. To-fixed forms saturate and set VSCR SAT.
+_VMX_CONVERT = {778: "vcfux", 842: "vcfsx", 906: "vctuxs",
+                970: "vctsxs"}
+
+# VMX compares, VC form: 10-bit xo, Rc in bit 10 of the xo field
+# sets CR6 (all true / all false). vcmpbfp stays unknown.
+_VMX_VC_FORM = {6: "vcmpequb", 70: "vcmpequh", 134: "vcmpequw",
+                518: "vcmpgtub", 582: "vcmpgtuh", 646: "vcmpgtuw",
+                774: "vcmpgtsb", 838: "vcmpgtsh", 902: "vcmpgtsw",
+                198: "vcmpeqfp", 454: "vcmpgefp", 710: "vcmpgtfp"}
+
+# VMX unary float estimate/round: source vrb, vra encoded zero.
+# Estimates are modelled exact in the lifter, a documented
+# divergence inside the hardware estimate bound.
+_VMX_UNARY_FP = {266: "vrefp", 330: "vrsqrtefp", 394: "vexptefp",
+                 458: "vlogefp", 522: "vrfin", 586: "vrfiz",
+                 650: "vrfip", 714: "vrfim"}
+
+# VMX elementwise integer families: xo -> mnemonic. Element size
+# and signedness live in the lifter's table beside the semantics.
+_VMX_ELEM = {0: "vaddubm", 64: "vadduhm", 128: "vadduwm",
+             384: "vaddcuw", 512: "vaddubs", 576: "vadduhs",
+             640: "vadduws", 768: "vaddsbs", 832: "vaddshs",
+             896: "vaddsws", 1024: "vsububm", 1088: "vsubuhm",
+             1152: "vsubuwm", 1408: "vsubcuw", 1536: "vsububs",
+             1600: "vsubuhs", 1664: "vsubuws", 1792: "vsubsbs",
+             1856: "vsubshs", 1920: "vsubsws",
+             2: "vmaxub", 66: "vmaxuh", 130: "vmaxuw",
+             258: "vmaxsb", 322: "vmaxsh", 386: "vmaxsw",
+             514: "vminub", 578: "vminuh", 642: "vminuw",
+             770: "vminsb", 834: "vminsh", 898: "vminsw",
+             1028: "vand", 1092: "vandc", 1220: "vxor",
+             1284: "vnor",
+             4: "vrlb", 68: "vrlh", 132: "vrlw",
+             260: "vslb", 324: "vslh", 388: "vslw", 452: "vsl",
+             516: "vsrb", 580: "vsrh", 644: "vsrw", 708: "vsr",
+             772: "vsrab", 836: "vsrah", 900: "vsraw",
+             1036: "vslo", 1100: "vsro"}
+
+# VMX merge: interleave the high or low half of vra and vrb
+# element by element (bytes, halfwords or words).
+_VMX_MERGE = {12: "vmrghb", 76: "vmrghh", 140: "vmrghw",
+              268: "vmrglb", 332: "vmrglh", 396: "vmrglw"}
+
+# VMX pack: narrow vra into the first half of the result and
+# vrb into the second, modulo or saturate; vpkpx packs pixels.
+_VMX_PACK = {14: "vpkuhum", 78: "vpkuwum", 142: "vpkuhus",
+             206: "vpkuwus", 270: "vpkshus", 334: "vpkswus",
+             398: "vpkshss", 462: "vpkswss", 782: "vpkpx"}
+
+# VMX multiply even/odd: every second byte or halfword, product
+# twice as wide. The word forms are ISA 2.07, not Cell.
+_VMX_MUL = {8: "vmuloub", 72: "vmulouh", 264: "vmulosb",
+            328: "vmulosh", 520: "vmuleub", 584: "vmuleuh",
+            776: "vmulesb", 840: "vmulesh"}
 
 # VMX VA-form under opcode 4: 6-bit xo -> mnemonic, with a fourth
 # register field. The low six bits partition the opcode-4 space, so
-# these are matched before the VX table.
-_VMX_VA_FORM = {46: "vmaddfp", 47: "vnmsubfp"}
+# these are matched before the VX table. vsldoi carries a 4-bit
+# byte shift in the fourth field instead of a register.
+_VMX_VA_FORM = {42: "vsel", 43: "vperm", 46: "vmaddfp",
+                47: "vnmsubfp", 32: "vmhaddshs",
+                33: "vmhraddshs", 34: "vmladduhm",
+                36: "vmsumubm", 37: "vmsummbm", 38: "vmsumuhm",
+                39: "vmsumuhs", 40: "vmsumshm", 41: "vmsumshs"}
 
 # VMX load/store under opcode 31: 10-bit xo -> mnemonic. The
-# element forms (lvewx and peers) and VSCR moves are not decoded yet.
-_VMX_LS_FORM = {103: "lvx", 359: "lvxl", 231: "stvx", 487: "stvxl"}
+# VSCR moves are not decoded yet.
+# lvlx/lvrx/stvlx/stvrx are the Cell left/right partial forms.
+_VMX_LS_FORM = {103: "lvx", 359: "lvxl", 231: "stvx", 487: "stvxl",
+                519: "lvlx", 775: "lvlxl", 551: "lvrx", 807: "lvrxl",
+                647: "stvlx", 903: "stvlxl", 679: "stvrx",
+                935: "stvrxl",
+                7: "lvebx", 39: "lvehx", 71: "lvewx",
+                135: "stvebx", 167: "stvehx", 199: "stvewx",
+                6: "lvsl", 38: "lvsr"}
+
+# Floating-point indexed load/store under opcode 31: xo ->
+# mnemonic. The rt field names the floating-point register.
+_FP_X_LS = {535: "lfsx", 567: "lfsux", 599: "lfdx", 631: "lfdux",
+            663: "stfsx", 695: "stfsux", 727: "stfdx",
+            759: "stfdux", 983: "stfiwx"}
 
 # X-form under opcode 31: xo -> (mnemonic, operand keys, has_rc).
 # The overflow-enable (OE) variants of the multiply/divide forms add
@@ -148,8 +233,29 @@ _X_FORM = {
     11: ("mulhwu", ("rt", "ra", "rb"), True),
     75: ("mulhw", ("rt", "ra", "rb"), True),
     459: ("divwu", ("rt", "ra", "rb"), True),
+    9: ("mulhdu", ("rt", "ra", "rb"), True),
+    73: ("mulhd", ("rt", "ra", "rb"), True),
+    233: ("mulld", ("rt", "ra", "rb"), True),
+    457: ("divdu", ("rt", "ra", "rb"), True),
+    489: ("divd", ("rt", "ra", "rb"), True),
     491: ("divw", ("rt", "ra", "rb"), True),
     23: ("lwzx", ("rt", "ra", "rb"), False),
+    21: ("ldx", ("rt", "ra", "rb"), False),
+    53: ("ldux", ("rt", "ra", "rb"), False),
+    149: ("stdx", ("rt", "ra", "rb"), False),
+    181: ("stdux", ("rt", "ra", "rb"), False),
+    341: ("lwax", ("rt", "ra", "rb"), False),
+    373: ("lwaux", ("rt", "ra", "rb"), False),
+    279: ("lhzx", ("rt", "ra", "rb"), False),
+    311: ("lhzux", ("rt", "ra", "rb"), False),
+    343: ("lhax", ("rt", "ra", "rb"), False),
+    375: ("lhaux", ("rt", "ra", "rb"), False),
+    407: ("sthx", ("rt", "ra", "rb"), False),
+    439: ("sthux", ("rt", "ra", "rb"), False),
+    55: ("lwzux", ("rt", "ra", "rb"), False),
+    119: ("lbzux", ("rt", "ra", "rb"), False),
+    183: ("stwux", ("rt", "ra", "rb"), False),
+    247: ("stbux", ("rt", "ra", "rb"), False),
     24: ("slw", ("rt", "ra", "rb"), True),
     28: ("and", ("rt", "ra", "rb"), True),
     60: ("andc", ("ra", "rt", "rb"), True),
@@ -169,6 +275,8 @@ _X_FORM = {
     476: ("nand", ("rt", "ra", "rb"), True),
     536: ("srw", ("rt", "ra", "rb"), True),
     792: ("sraw", ("rt", "ra", "rb"), True),
+    27: ("sld", ("rt", "ra", "rb"), True),
+    539: ("srd", ("rt", "ra", "rb"), True),
 }
 
 # Sign-extension and count forms under opcode 31: xo -> (mnemonic,
@@ -189,7 +297,7 @@ _XL_FORM = {16: "bclr", 528: "bcctr"}
 _CR_FORM = {449: "cror", 193: "crand", 257: "crxor", 225: "crnor",
             289: "crnand", 417: "crorc", 129: "crandc", 33: "creqv"}
 
-_SPR_NAMES = {8: "lr", 9: "ctr"}
+_SPR_NAMES = {8: "lr", 9: "ctr", 256: "vrsave"}
 
 
 def decode(word, address=0):
@@ -262,7 +370,26 @@ def decode(word, address=0):
     if op in (59, 63):
         xo5 = (word >> 1) & 31
         if xo5 in _FP_A_FORM:
-            mnemonic = _FP_A_FORM[xo5] + ("s" if op == 59 else "")
+            base = _FP_A_FORM[xo5]
+            # fres is single-only and frsqrte double-only; their
+            # names carry no s suffix. The rest gain s in single.
+            mnemonic = base if base in ("fres", "frsqrte") else \
+                base + ("s" if op == 59 else "")
+            # fres exists only in single precision, frsqrte only
+            # in double; the other opcode is reserved.
+            if (mnemonic == "fres" and op != 59) or \
+                    (mnemonic == "frsqrte" and op != 63):
+                raise UnknownInstruction(address, word)
+            # fsqrt/fres/frsqrte read frb only; fra and frc are
+            # encoded zero.
+            if mnemonic.rstrip("s") in ("fsqrt", "fres", "frsqrte"):
+                if f["ra"] or (word >> 6) & 31:
+                    raise UnknownInstruction(address, word)
+                ops = {"frt": f["rt"], "frb": f["rb"]}
+                if f["rc"]:
+                    ops["rc"] = 1
+                    mnemonic += "."
+                return Instr(mnemonic, address, word, ops)
             # fmul reads frc and its frb field is encoded zero; the
             # other forms read frb and their frc field is encoded zero.
             if mnemonic.startswith("fmul"):
@@ -278,6 +405,36 @@ def decode(word, address=0):
                 if (word >> 6) & 31:
                     raise UnknownInstruction(address, word)
                 ops = {"frt": f["rt"], "fra": f["ra"], "frb": f["rb"]}
+            if f["rc"]:
+                ops["rc"] = 1
+                mnemonic += "."
+            return Instr(mnemonic, address, word, ops)
+        if op == 63 and f["xo"] in (583, 711, 38, 70, 134):
+            # FPSCR moves. mffs: frt, middle fields zero.
+            # mtfsf: FLM mask bits 7..14, W bit 15 zero, frb.
+            # mtfsb0/1: bit number bt in the rt field.
+            # mtfsfi: field bf, immediate bits 16..19.
+            xo = f["xo"]
+            if xo == 583:
+                if f["ra"] or f["rb"]:
+                    raise UnknownInstruction(address, word)
+                ops = {"frt": f["rt"]}
+                mnemonic = "mffs"
+            elif xo == 711:
+                if (word >> 16) & 1:
+                    raise UnknownInstruction(address, word)
+                ops = {"flm": (word >> 17) & 255, "frb": f["rb"]}
+                mnemonic = "mtfsf"
+            elif xo in (38, 70):
+                if f["ra"] or f["rb"]:
+                    raise UnknownInstruction(address, word)
+                ops = {"bt": f["rt"]}
+                mnemonic = "mtfsb1" if xo == 38 else "mtfsb0"
+            else:
+                if (word >> 16) & 127 or (word >> 11) & 1:
+                    raise UnknownInstruction(address, word)
+                ops = {"bf": f["bf"], "imm": (word >> 12) & 15}
+                mnemonic = "mtfsfi"
             if f["rc"]:
                 ops["rc"] = 1
                 mnemonic += "."
@@ -300,10 +457,64 @@ def decode(word, address=0):
             return Instr(mnemonic, address, word, ops)
 
     if op == 4:  # VMX
+        # VA form partitions the space by its low six bits, so
+        # it is matched before every VX table.
+        if (word & 63) == 44:  # vsldoi, 4-bit byte shift
+            if (word >> 10) & 1:
+                raise UnknownInstruction(address, word)
+            return Instr("vsldoi", address, word,
+                         {"vrt": f["rt"], "vra": f["ra"],
+                          "vrb": f["rb"],
+                          "shb": (word >> 6) & 15})
         if (word & 63) in _VMX_VA_FORM:
             return Instr(_VMX_VA_FORM[word & 63], address, word,
                          {"vrt": f["rt"], "vra": f["ra"],
                           "vrb": f["rb"], "vrc": (word >> 6) & 31})
+        if (word & 0x3FF) in _VMX_VC_FORM:
+            mnemonic = _VMX_VC_FORM[word & 0x3FF]
+            ops = {"vrt": f["rt"], "vra": f["ra"], "vrb": f["rb"]}
+            if (word >> 10) & 1:
+                ops["rc"] = 1
+                mnemonic += "."
+            return Instr(mnemonic, address, word, ops)
+        if (word & 0x7FF) in _VMX_SPLAT_IMM:
+            if f["rb"]:
+                raise UnknownInstruction(address, word)
+            return Instr(_VMX_SPLAT_IMM[word & 0x7FF], address, word,
+                         {"vrt": f["rt"],
+                          "sim": _sign(f["ra"], 5)})
+        if (word & 0x7FF) in _VMX_SPLAT_REG:
+            mnemonic, limit = _VMX_SPLAT_REG[word & 0x7FF]
+            if f["ra"] > limit:
+                raise UnknownInstruction(address, word)
+            return Instr(mnemonic, address, word,
+                         {"vrt": f["rt"], "vrb": f["rb"],
+                          "uim": f["ra"]})
+        if (word & 0x7FF) in _VMX_CONVERT:
+            return Instr(_VMX_CONVERT[word & 0x7FF], address, word,
+                         {"vrt": f["rt"], "vrb": f["rb"],
+                          "uim": f["ra"]})
+        if (word & 0x7FF) in _VMX_UNARY_FP:
+            if f["ra"]:
+                raise UnknownInstruction(address, word)
+            return Instr(_VMX_UNARY_FP[word & 0x7FF], address, word,
+                         {"vrt": f["rt"], "vrb": f["rb"]})
+        if (word & 0x7FF) in _VMX_ELEM:
+            return Instr(_VMX_ELEM[word & 0x7FF], address, word,
+                         {"vrt": f["rt"], "vra": f["ra"],
+                          "vrb": f["rb"]})
+        if (word & 0x7FF) in _VMX_MERGE:
+            return Instr(_VMX_MERGE[word & 0x7FF], address, word,
+                         {"vrt": f["rt"], "vra": f["ra"],
+                          "vrb": f["rb"]})
+        if (word & 0x7FF) in _VMX_PACK:
+            return Instr(_VMX_PACK[word & 0x7FF], address, word,
+                         {"vrt": f["rt"], "vra": f["ra"],
+                          "vrb": f["rb"]})
+        if (word & 0x7FF) in _VMX_MUL:
+            return Instr(_VMX_MUL[word & 0x7FF], address, word,
+                         {"vrt": f["rt"], "vra": f["ra"],
+                          "vrb": f["rb"]})
         if (word & 0x7FF) in _VMX_VX_FORM:
             return Instr(_VMX_VX_FORM[word & 0x7FF], address, word,
                          {"vrt": f["rt"], "vra": f["ra"],
@@ -335,6 +546,11 @@ def decode(word, address=0):
                      {"bo": f["bo"], "bi": f["bi"], "li": target,
                       "aa": f["aa"], "lk": f["lk"]})
 
+    if op == 19 and f["xo"] == 0:  # mcrf, copy a CR field
+        if f["bo"] & 3 or f["bi"] & 3 or (word >> 11) & 31 or f["rc"]:
+            raise UnknownInstruction(address, word)
+        return Instr("mcrf", address, word,
+                     {"bf": f["bo"] >> 2, "bfa": f["bi"] >> 2})
     if op == 19 and f["xo"] in _CR_FORM:
         if f["rc"]:
             raise UnknownInstruction(address, word)
@@ -354,6 +570,12 @@ def decode(word, address=0):
                          {"vrt": f["rt"], "ra": f["ra"],
                           "rb": f["rb"]})
         xo = f["xo"]
+        if xo in _FP_X_LS:
+            if f["rc"]:
+                raise UnknownInstruction(address, word)
+            return Instr(_FP_X_LS[xo], address, word,
+                         {"frt": f["rt"], "ra": f["ra"],
+                          "rb": f["rb"]})
         if xo in _X_EXT_FORM:
             mnemonic, has_rc = _X_EXT_FORM[xo]
             if f["rb"] or (f["rc"] and not has_rc):
@@ -363,15 +585,22 @@ def decode(word, address=0):
                 ops["rc"] = 1
                 mnemonic += "."
             return Instr(mnemonic, address, word, ops)
-        if xo == 19:  # mfcr
-            if f["ra"] or f["rb"] or f["rc"]:
+        if xo in (19, 144):
+            # mfcr/mtcrf, and the one-field mfocrf/mtocrf when
+            # bit 11 is set; FXM (bits 12..19) then names exactly
+            # one CR field. Bit 20 is reserved zero.
+            fxm = (word >> 12) & 255
+            one = (word >> 20) & 1
+            if f["rc"] or (word >> 11) & 1:
                 raise UnknownInstruction(address, word)
-            return Instr("mfcr", address, word, {"rt": f["rt"]})
-        if xo == 144:  # mtcrf, field mask in bits 12..19
-            if f["rc"]:
+            if xo == 19 and not one and fxm:
                 raise UnknownInstruction(address, word)
-            return Instr("mtcrf", address, word,
-                         {"rt": f["rt"], "fxm": (word >> 12) & 255})
+            if one and bin(fxm).count("1") != 1:
+                raise UnknownInstruction(address, word)
+            mnemonic = {(19, 0): "mfcr", (19, 1): "mfocrf",
+                        (144, 0): "mtcrf", (144, 1): "mtocrf"}[(xo, one)]
+            return Instr(mnemonic, address, word,
+                         {"rt": f["rt"], "fxm": fxm})
         if xo == 371:  # mftb, tbr field split like spr
             tbr = ((word >> 11) & 31) * 32 + ((word >> 16) & 31)
             if tbr not in (268, 269) or f["rc"]:

@@ -251,6 +251,73 @@ class Ppu64Tests(unittest.TestCase):
         self.assertEqual(int(got["cr0"]), -1)
         self.assertIn("trapped=0", tail)
 
+    def test_mfocrf_mtocrf(self):
+        # Bit 11 set with a one-bit FXM (bits 12..19) selects the
+        # one-field forms; the field moves in place, other result
+        # bits are zero in this model (undefined on hardware).
+        def cr_word(xo, rt, fxm, one=True):
+            return ((31 << 26) | (rt << 21) | (one << 20)
+                    | (fxm << 12) | (xo << 1))
+        self.assertEqual(decode(cr_word(19, 5, 0x80), BASE).mnemonic,
+                         "mfocrf")
+        self.assertEqual(decode(cr_word(144, 5, 0x80), BASE).mnemonic,
+                         "mtocrf")
+        self.assertEqual(
+            decode(cr_word(144, 5, 0x81, one=False), BASE).mnemonic,
+            "mtcrf")
+        for bad in (cr_word(19, 5, 0x81), cr_word(19, 5, 0),
+                    cr_word(144, 5, 0x81), cr_word(144, 5, 0)):
+            with self.assertRaises(UnknownInstruction):
+                decode(bad, BASE)
+        gpr = [0] * 16
+        gpr[3] = MASK
+        words = [(11 << 26) | (3 << 16),          # cmpi cr0,r3,0 (LT)
+                 cr_word(19, 5, 0x80),            # mfocrf r5, cr0
+                 d(14, 6, 0, 0),
+                 cr_word(144, 6, 0x80),           # mtocrf cr0, r6 = 0
+                 BLR]
+        got, tail = self.run_words(words, gpr)
+        self.assertEqual(int(got["gpr5"]), 8 << 28)
+        self.assertEqual(int(got["cr0"]), 2)  # no LT/GT/EQ bit set
+        self.assertIn("trapped=0", tail)
+
+    def test_vrsave_spr(self):
+        # VRSAVE is SPR 256, a mask of vector registers in use
+        # with no hardware effect; plain storage in the model.
+        def spr_word(xo, rt, spr):
+            return ((31 << 26) | (rt << 21) | ((spr & 31) << 16)
+                    | ((spr >> 5) << 11) | (xo << 1))
+        self.assertEqual(decode(spr_word(339, 5, 256), BASE).mnemonic,
+                         "mfvrsave")
+        self.assertEqual(decode(spr_word(467, 5, 256), BASE).mnemonic,
+                         "mtvrsave")
+        gpr = [0] * 16
+        gpr[3] = 0x00FF00FF
+        words = [spr_word(467, 3, 256),   # mtvrsave r3
+                 spr_word(339, 5, 256),   # mfvrsave r5
+                 BLR]
+        got, tail = self.run_words(words, gpr)
+        self.assertEqual(int(got["gpr5"]), 0x00FF00FF)
+        self.assertIn("trapped=0", tail)
+
+    def test_mcrf(self):
+        # mcrf copies one CR field to another.
+        def mcrf(bf, bfa):
+            return (19 << 26) | (bf << 23) | (bfa << 18)
+        self.assertEqual(decode(mcrf(6, 1), BASE).mnemonic, "mcrf")
+        self.assertEqual(decode(mcrf(6, 1), BASE).ops,
+                         {"bf": 6, "bfa": 1})
+        with self.assertRaises(UnknownInstruction):
+            decode(mcrf(6, 1) | (1 << 11), BASE)  # bb reserved
+        gpr = [0] * 16
+        gpr[3] = MASK
+        words = [(11 << 26) | (1 << 23) | (3 << 16),  # cmpi cr1,r3,0
+                 mcrf(6, 1),                          # mcrf cr6, cr1
+                 BLR]
+        got, tail = self.run_words(words, gpr)
+        self.assertEqual(int(got["cr6"]), -1)
+        self.assertIn("trapped=0", tail)
+
     def test_rlwnm_rlwimi(self):
         # rlwnm r5, r3, r4, 0, 31: rotate by r4 low five bits.
         word = (23 << 26) | (3 << 21) | (5 << 16) | (4 << 11) | (0 << 6) | (31 << 1)
@@ -323,6 +390,53 @@ class Ppu64Tests(unittest.TestCase):
         got, _ = self.run_words(words, gpr)
         self.assertEqual((int(got["gpr8"]), int(got["gpr9"])),
                          (5, (-6) & MASK))
+
+    def test_indexed_load_store_family(self):
+        # X-form indexed loads/stores and their update forms,
+        # including the 64-bit and algebraic forms real code
+        # stops on (stdx first).
+        table = {21: "ldx", 53: "ldux", 149: "stdx", 181: "stdux",
+                 341: "lwax", 373: "lwaux", 279: "lhzx",
+                 311: "lhzux", 343: "lhax", 375: "lhaux",
+                 407: "sthx", 439: "sthux", 55: "lwzux",
+                 119: "lbzux", 183: "stwux", 247: "stbux"}
+        for xo, name in table.items():
+            self.assertEqual(decode(x(xo, 3, 4, 5), BASE).mnemonic,
+                             name)
+        memory = bytearray(128)
+        struct.pack_into(">Q", memory, 32, 0x1122334455667788)
+        struct.pack_into(">I", memory, 48, 0x80000001)
+        struct.pack_into(">H", memory, 56, 0x8001)
+        gpr = [0] * 16
+        gpr[4], gpr[5] = 16, 16        # EA 32
+        gpr[6] = 0xAABBCCDDEEFF0011
+        words = [x(21, 3, 4, 5),       # ldx r3 = [32]
+                 x(149, 6, 4, 5),      # stdx r6 -> [32]
+                 d(14, 5, 0, 32),
+                 x(341, 7, 4, 5),      # lwax r7 = sext([48])
+                 d(14, 5, 0, 40),
+                 x(343, 8, 4, 5),      # lhax r8 = sext([56])
+                 x(279, 9, 4, 5),      # lhzx r9 = [56]
+                 d(14, 5, 0, 48),
+                 x(53, 10, 4, 5),      # ldux r10, r4 = 64
+                 x(407, 6, 4, 5),      # sthx r6 -> [112] low half
+                 BLR]
+        got, tail = self.run_words(words, gpr, bytes(memory))
+        self.assertIn("trapped=0", tail)
+        self.assertEqual(int(got["gpr3"]), 0x1122334455667788)
+        self.assertEqual(int(got["gpr7"]), (-2147483647) & MASK)
+        self.assertEqual(int(got["gpr8"]), (-32767) & MASK)
+        self.assertEqual(int(got["gpr9"]), 0x8001)
+        self.assertEqual(int(got["gpr4"]), 64)
+        mem = bytes.fromhex(got["mem"])
+        self.assertEqual(struct.unpack_from(">Q", mem, 32)[0],
+                         0xAABBCCDDEEFF0011)
+        self.assertEqual(struct.unpack_from(">H", mem, 112)[0],
+                         0x0011)
+        # Update with ra = 0 traps by name, writes nothing.
+        got, tail = self.run_words([x(53, 3, 0, 5), BLR], gpr,
+                                   bytes(memory))
+        self.assertIn("trapped=1", tail)
 
 
 if __name__ == "__main__":

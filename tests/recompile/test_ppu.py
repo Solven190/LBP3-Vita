@@ -125,9 +125,9 @@ def reference(words, gpr, memory):
             mem[ea:ea + size] = (gpr[o["rt"]] & ((1 << (8 * size)) - 1)
                                  ).to_bytes(size, "big")
         elif m in ("add", "subf", "and", "or", "xor", "nand", "nor",
-                   "mullw", "slw", "srw", "sraw"):
+                   "mullw", "slw", "srw", "sraw", "sld", "srd"):
             a, b = gpr[o["ra"]], gpr[o["rb"]]
-            sh = b & 63
+            sh = b & 127
             gpr[o["rt"]] = {
                 "add": a + b, "subf": b - a, "and": a & b, "or": a | b,
                 "xor": a ^ b, "nand": ~(a & b), "nor": ~(a | b),
@@ -136,6 +136,8 @@ def reference(words, gpr, memory):
                        if sh < 32 else 0,
                 "srw": (a & 0xFFFFFFFF) >> (sh & 31) if sh < 32 else 0,
                 "sraw": s32(a) >> (sh & 31 if sh < 32 else 31),
+                "sld": (a << sh) if sh < 64 else 0,
+                "srd": a >> sh if sh < 64 else 0,
             }[m] & MASK
         elif m == "rlwinm":
             v = gpr[o["ra"]] & 0xFFFFFFFF
@@ -281,6 +283,30 @@ class PpuTests(unittest.TestCase):
             x(792, 13, 3, 10),        # sraw -1 by 32 -> -1
             d(28, 14, 3, 0),          # andi. -> 0, CR0 equal
             x(476, 15, 3, 3),         # nand
+            BLR,
+        ]
+        self.compare(words, [0] * 16, bytes(64))
+
+    def test_doubleword_register_shifts(self):
+        # sld/srd shift the full 64 bits by the low 7 bits of rb;
+        # a count of 64 or more gives zero. The word forms share
+        # the 7-bit count, so 64 also zeroes slw/srw and sign-fills
+        # sraw instead of wrapping to a small shift.
+        self.assertEqual(decode(x(27, 3, 4, 5), BASE).mnemonic, "sld")
+        self.assertEqual(decode(x(539, 3, 4, 5), BASE).mnemonic, "srd")
+        words = [
+            d(14, 3, 0, -1),          # r3 = all ones
+            d(14, 4, 0, 63),
+            x(27, 5, 3, 4),           # sld by 63 -> top bit only
+            x(539, 6, 3, 4),          # srd by 63 -> 1
+            d(14, 4, 0, 64),
+            x(27, 7, 3, 4),           # sld by 64 -> 0
+            x(539, 8, 3, 4),          # srd by 64 -> 0
+            x(24, 9, 3, 4),           # slw by 64 -> 0, not by 0
+            x(536, 10, 3, 4),         # srw by 64 -> 0
+            x(792, 11, 3, 4),         # sraw -1 by 64 -> -1
+            d(14, 4, 0, 127),
+            x(539, 12, 3, 4),         # srd by 127 -> 0
             BLR,
         ]
         self.compare(words, [0] * 16, bytes(64))
