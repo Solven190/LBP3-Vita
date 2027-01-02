@@ -28,11 +28,12 @@ void Kernel::join_all() {
     threads_.clear();
 }
 
-void Kernel::register_service(const std::string& name, std::function<int()> handler) {
+void Kernel::register_service(const std::string& name,
+                              std::function<std::int64_t()> handler) {
     services_[name] = std::move(handler);
 }
 
-int Kernel::call_service(const std::string& name) {
+std::int64_t Kernel::call_service(const std::string& name) {
     const auto found = services_.find(name);
     if (found == services_.end()) {
         ++counters_.service_refusals;
@@ -47,8 +48,9 @@ void Kernel::register_guest_service(const std::string& name,
     guest_services_[name] = std::move(handler);
 }
 
-int Kernel::call_service(const std::string& name, PpuState& state,
-                         GuestMemory& memory) {
+std::int64_t Kernel::call_service(const std::string& name,
+                                  PpuState& state,
+                                  GuestMemory& memory) {
     const auto found = guest_services_.find(name);
     if (found != guest_services_.end()) {
         return found->second(state, memory);

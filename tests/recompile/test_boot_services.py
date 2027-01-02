@@ -1,8 +1,11 @@
 """Boot services in real request order: synthetic tests.
 
-Covers sys_initialize_tls and sys_lwmutex_create (sysPrxForUser,
-identified by the documented NID hash), syscall 988 through the
-lifted sc instruction, and named refusal of unknown syscalls.
+Covers sys_initialize_tls, sys_lwmutex_create, sys_lwmutex_lock, sys_lwmutex_unlock
+and sys_time_get_system_time (sysPrxForUser, identified by the
+documented NID hash), syscall 988 through the lifted sc
+instruction, syscall 324 sys_memory_container_create (PSL1GHT
+sys/memory.h prototype), and named refusal of unknown
+syscalls.
 No game files: all guest memory here is synthetic.
 """
 import os
@@ -45,7 +48,7 @@ int main() {
     Counters counters;
     Kernel kernel(platform, log, counters);
     guest::services::register_boot_services(kernel);
-    GuestMemory memory(1u << 20);
+    GuestMemory memory(4u << 20);
     // Reserve the low arena the way a loader reserves the image.
     memory.allocate(0x10000);
 
@@ -100,6 +103,203 @@ int main() {
           "lwmutex bad protocol einval");
     check(kernel.lwmutex_count() == 1, "lwmutex bad not registered");
 
+    // lwmutex_lock on the created non-recursive mutex: first
+    // lock acquires (lock word and recursive count set), a
+    // second lock by the only thread is CELL_EDEADLK.
+    const auto* lock_stub = guest::services::find_service_stub(0x10160);
+    check(lock_stub != nullptr, "lwmutex lock stub bound");
+    PpuState lock1;
+    lock1.gpr[3] = 0x22000;
+    lock1.gpr[4] = 0;   // SYS_NO_TIMEOUT
+    lock1.lr = 0x6100;
+    if (lock_stub) lock_stub->call(kernel, lock1, memory);
+    check(static_cast<std::int64_t>(lock1.gpr[3]) == 0,
+          "lwmutex lock ok");
+    check(lock1.pc == 0x6100, "lwmutex lock resumes at lr");
+    check(guest_load(memory, 0x22000, 4).value_or(0) == 1,
+          "lwmutex lock word set");
+    check(guest_load(memory, 0x2200c, 4).value_or(0) == 1,
+          "lwmutex recursive count one");
+    PpuState lock2;
+    lock2.gpr[3] = 0x22000;
+    lock2.gpr[4] = 0;
+    if (lock_stub) lock_stub->call(kernel, lock2, memory);
+    check(static_cast<std::uint32_t>(lock2.gpr[3]) == 0x80010008u,
+          "lwmutex relock non-recursive edeadlk");
+
+    // A recursive mutex counts repeated locks by its holder,
+    // and a statically initialised control block (valid
+    // attribute word, never created through the service) locks
+    // and registers on first use. A bad control address is
+    // CELL_EINVAL.
+    guest_store(memory, 0x23508, 2 | 0x20, 4);
+    PpuState lock3;
+    lock3.gpr[3] = 0x23500;
+    lock3.gpr[4] = 0;
+    if (lock_stub) lock_stub->call(kernel, lock3, memory);
+    check(static_cast<std::int64_t>(lock3.gpr[3]) == 0,
+          "lwmutex static lock ok");
+    PpuState lock4;
+    lock4.gpr[3] = 0x23500;
+    lock4.gpr[4] = 0;
+    if (lock_stub) lock_stub->call(kernel, lock4, memory);
+    check(static_cast<std::int64_t>(lock4.gpr[3]) == 0,
+          "lwmutex recursive relock ok");
+    check(guest_load(memory, 0x2350c, 4).value_or(0) == 2,
+          "lwmutex recursive count two");
+    check(kernel.lwmutex_count() == 2,
+          "lwmutex static registered on lock");
+
+    // An all-zero control block (the guest CRT's zero static
+    // initializer) locks as an unlocked recursive mutex and
+    // is initialised in place; relocking it counts again.
+    PpuState lock5;
+    lock5.gpr[3] = 0x23800;
+    lock5.gpr[4] = 0;
+    if (lock_stub) lock_stub->call(kernel, lock5, memory);
+    check(static_cast<std::int64_t>(lock5.gpr[3]) == 0,
+          "lwmutex zero control lock ok");
+    check(guest_load(memory, 0x23808, 4).value_or(0) == (2 | 0x20),
+          "lwmutex zero control initialised");
+    PpuState lock6;
+    lock6.gpr[3] = 0x23800;
+    lock6.gpr[4] = 0;
+    if (lock_stub) lock_stub->call(kernel, lock6, memory);
+    check(static_cast<std::int64_t>(lock6.gpr[3]) == 0,
+          "lwmutex zero control relock recursive ok");
+    check(guest_load(memory, 0x2380c, 4).value_or(0) == 2,
+          "lwmutex zero control recursive count two");
+    check(kernel.lwmutex_count() == 3,
+          "lwmutex zero control registered");
+    PpuState lock_bad;
+    lock_bad.gpr[3] = 0x7fffffff;
+    if (lock_stub) lock_stub->call(kernel, lock_bad, memory);
+    check(static_cast<std::uint32_t>(lock_bad.gpr[3]) ==
+              0x80010002u,
+          "lwmutex lock bad control einval");
+
+    // lwmutex_unlock: releasing the zero-initialised mutex
+    // clears its lock word; unlocking it again, or a mutex
+    // never held, is CELL_EPERM. The recursive mutex needs
+    // both holds released. A lock word the guest set itself
+    // on an unseen control block unlocks and registers.
+    const auto* unlock_stub =
+        guest::services::find_service_stub(0x10180);
+    check(unlock_stub != nullptr, "lwmutex unlock stub bound");
+    PpuState unlock1;
+    unlock1.gpr[3] = 0x23800;
+    unlock1.lr = 0x6200;
+    if (unlock_stub) unlock_stub->call(kernel, unlock1, memory);
+    check(static_cast<std::int64_t>(unlock1.gpr[3]) == 0,
+          "lwmutex unlock ok");
+    check(unlock1.pc == 0x6200, "lwmutex unlock resumes at lr");
+    check(guest_load(memory, 0x23800, 4).value_or(0) == 1,
+          "lwmutex unlock one recursive hold remains");
+    PpuState unlock2;
+    unlock2.gpr[3] = 0x23800;
+    if (unlock_stub) unlock_stub->call(kernel, unlock2, memory);
+    check(static_cast<std::int64_t>(unlock2.gpr[3]) == 0,
+          "lwmutex unlock second recursive hold ok");
+    check(guest_load(memory, 0x23800, 4).value_or(1) == 0,
+          "lwmutex unlock clears lock word");
+    PpuState unlock2b;
+    unlock2b.gpr[3] = 0x23800;
+    if (unlock_stub) unlock_stub->call(kernel, unlock2b, memory);
+    check(static_cast<std::uint32_t>(unlock2b.gpr[3]) ==
+              0x80010009u,
+          "lwmutex unlock not held eperm");
+    for (int i = 0; i < 2; ++i) {
+        PpuState unlock_rec;
+        unlock_rec.gpr[3] = 0x23500;
+        if (unlock_stub)
+            unlock_stub->call(kernel, unlock_rec, memory);
+        check(static_cast<std::int64_t>(unlock_rec.gpr[3]) == 0,
+              "lwmutex recursive unlock ok");
+    }
+    check(guest_load(memory, 0x23500, 4).value_or(1) == 0,
+          "lwmutex recursive fully released");
+    guest_store(memory, 0x23b00, 1, 4);
+    PpuState unlock_guest;
+    unlock_guest.gpr[3] = 0x23b00;
+    if (unlock_stub) unlock_stub->call(kernel, unlock_guest, memory);
+    check(static_cast<std::int64_t>(unlock_guest.gpr[3]) == 0,
+          "lwmutex guest-set lock word unlock ok");
+    check(guest_load(memory, 0x23b00, 4).value_or(1) == 0,
+          "lwmutex guest-set lock word cleared");
+    // A static-initialiser control block (attribute words
+    // 0x10, clear lock word) unlocks, and the pattern
+    // reappearing is a fresh inline hold that unlocks again.
+    guest_store(memory, 0x23c04, 0x10, 4);
+    guest_store(memory, 0x23c08, 0x10, 4);
+    PpuState unlock_static;
+    unlock_static.gpr[3] = 0x23c00;
+    if (unlock_stub)
+        unlock_stub->call(kernel, unlock_static, memory);
+    check(static_cast<std::int64_t>(unlock_static.gpr[3]) == 0,
+          "lwmutex static unlock ok");
+    PpuState unlock_static2;
+    unlock_static2.gpr[3] = 0x23c00;
+    if (unlock_stub)
+        unlock_stub->call(kernel, unlock_static2, memory);
+    check(static_cast<std::int64_t>(unlock_static2.gpr[3]) == 0,
+          "lwmutex static second unlock ok");
+    // Inline release through the lock word reconciles: the
+    // created mutex is still held in the registry, the guest
+    // clears its lock word directly, and locking it again
+    // acquires instead of deadlocking. Inline acquire likewise
+    // unlocks through the service.
+    guest_store(memory, 0x22000, 0, 4);
+    PpuState lock_inline;
+    lock_inline.gpr[3] = 0x22000;
+    lock_inline.gpr[4] = 0;
+    if (lock_stub) lock_stub->call(kernel, lock_inline, memory);
+    check(static_cast<std::int64_t>(lock_inline.gpr[3]) == 0,
+          "lwmutex lock after inline release ok");
+    PpuState unlock_inline;
+    unlock_inline.gpr[3] = 0x22000;
+    if (unlock_stub)
+        unlock_stub->call(kernel, unlock_inline, memory);
+    check(static_cast<std::int64_t>(unlock_inline.gpr[3]) == 0,
+          "lwmutex unlock after inline release ok");
+    guest_store(memory, 0x22000, 1, 4);
+    PpuState unlock_inline2;
+    unlock_inline2.gpr[3] = 0x22000;
+    if (unlock_stub)
+        unlock_stub->call(kernel, unlock_inline2, memory);
+    check(static_cast<std::int64_t>(unlock_inline2.gpr[3]) == 0,
+          "lwmutex unlock after inline acquire ok");
+    PpuState unlock_bad;
+    unlock_bad.gpr[3] = 0x7fffffff;
+    if (unlock_stub) unlock_stub->call(kernel, unlock_bad, memory);
+    check(static_cast<std::uint32_t>(unlock_bad.gpr[3]) ==
+              0x80010002u,
+          "lwmutex unlock bad control einval");
+
+    // sys_time_get_system_time: monotonic microseconds in r3,
+    // 64-bit. Leftover argument registers (as observed in the
+    // real call) must not change the result.
+    const auto* time_stub = guest::services::find_service_stub(0x10140);
+    check(time_stub != nullptr, "system time stub bound");
+    PpuState t1;
+    t1.gpr[3] = 0x10000;
+    t1.gpr[5] = static_cast<std::uint64_t>(-1);
+    t1.lr = 0x7000;
+    if (time_stub) time_stub->call(kernel, t1, memory);
+    check(t1.pc == 0x7000, "system time resumes at lr");
+    const std::int64_t first = static_cast<std::int64_t>(t1.gpr[3]);
+    check(first > 0, "system time positive");
+    check(first < 9000000000000000LL, "system time plausible magnitude");
+    kernel.sleep_ms(5);
+    PpuState t2;
+    t2.lr = 0x7000;
+    if (time_stub) time_stub->call(kernel, t2, memory);
+    const std::int64_t second = static_cast<std::int64_t>(t2.gpr[3]);
+    check(second >= first, "system time monotonic non-decreasing");
+    // A 5 ms sleep advances a microsecond clock by thousands,
+    // not by ~5 (milliseconds) or ~5,000,000 (nanoseconds).
+    check(second - first >= 1000 && second - first <= 500000,
+          "system time unit is microseconds");
+
     // Syscall 988 through the handler the dispatcher installs.
     PpuState c;
     c.gpr[11] = 988;
@@ -124,11 +324,11 @@ int main() {
     guest::services::handle_syscall(kernel, mem_info, memory);
     check(static_cast<std::int64_t>(mem_info.gpr[3]) == 0,
           "syscall 352 ok");
-    check(guest_load(memory, 0x24000, 4).value_or(0) == (1u << 20),
+    check(guest_load(memory, 0x24000, 4).value_or(0) == (4u << 20),
           "syscall 352 total is arena capacity");
     const std::uint64_t avail =
         guest_load(memory, 0x24004, 4).value_or(0);
-    check(avail > 0 && avail < (1u << 20), "syscall 352 available");
+    check(avail > 0 && avail < (4u << 20), "syscall 352 available");
 
     // Syscall 403: sys_tty_write(ch, buf, len, pwritelen).
     std::memcpy(memory.data(0x25000), "hello tty\n", 10);
@@ -142,6 +342,89 @@ int main() {
     check(static_cast<std::int64_t>(tty.gpr[3]) == 0, "tty write ok");
     check(guest_load(memory, 0x25020, 4).value_or(0) == 10,
           "tty write length reported");
+
+    // Syscall 324: sys_memory_container_create(container*, size).
+    PpuState container;
+    container.gpr[11] = 324;
+    container.gpr[3] = 0x26000;
+    container.gpr[4] = 0x10000;
+    guest::services::handle_syscall(kernel, container, memory);
+    check(static_cast<std::int64_t>(container.gpr[3]) == 0,
+          "container create ok");
+    const std::uint64_t container_id =
+        guest_load(memory, 0x26000, 4).value_or(0);
+    check(container_id != 0, "container id written");
+    check(kernel.memory_container_count() == 1,
+          "container registered");
+    const auto* created = kernel.memory_container(
+        static_cast<std::uint32_t>(container_id));
+    check(created != nullptr && created->size == 0x10000,
+          "container size recorded");
+    PpuState container2;
+    container2.gpr[11] = 324;
+    container2.gpr[3] = 0x26004;
+    container2.gpr[4] = 0x10000;
+    guest::services::handle_syscall(kernel, container2, memory);
+    check(guest_load(memory, 0x26004, 4).value_or(0) !=
+              container_id,
+          "second container id distinct");
+    PpuState container_bad;
+    container_bad.gpr[11] = 324;
+    container_bad.gpr[3] = 0x26008;
+    container_bad.gpr[4] = 0;
+    guest::services::handle_syscall(kernel, container_bad, memory);
+    check(static_cast<std::uint32_t>(container_bad.gpr[3]) ==
+              0x80010002u,
+          "container zero size einval");
+    PpuState container_huge;
+    container_huge.gpr[11] = 324;
+    container_huge.gpr[3] = 0x26008;
+    container_huge.gpr[4] = 0x40000000;
+    guest::services::handle_syscall(kernel, container_huge, memory);
+    check(static_cast<std::uint32_t>(container_huge.gpr[3]) ==
+              0x80010004u,
+          "container oversize enomem");
+    check(kernel.memory_container_count() == 2,
+          "failed containers not registered");
+
+    // Syscall 350: allocate the whole first container at 1M
+    // page alignment (flags 0x400), address written as u32.
+    PpuState alloc;
+    alloc.gpr[11] = 350;
+    alloc.gpr[3] = 0x10000;
+    alloc.gpr[4] = container_id;
+    alloc.gpr[5] = 0x400;
+    alloc.gpr[6] = 0x26010;
+    guest::services::handle_syscall(kernel, alloc, memory);
+    check(static_cast<std::int64_t>(alloc.gpr[3]) == 0,
+          "allocate from container ok");
+    const std::uint64_t alloc_addr =
+        guest_load(memory, 0x26010, 4).value_or(0);
+    check(alloc_addr != 0 && alloc_addr % 0x100000 == 0,
+          "allocate from container address aligned");
+    check(created != nullptr && alloc_addr >= created->base &&
+              alloc_addr + 0x10000 <= created->base + created->size,
+          "allocate from container inside container");
+    PpuState alloc_more;
+    alloc_more.gpr[11] = 350;
+    alloc_more.gpr[3] = 0x10000;
+    alloc_more.gpr[4] = container_id;
+    alloc_more.gpr[5] = 0x200;
+    alloc_more.gpr[6] = 0x26014;
+    guest::services::handle_syscall(kernel, alloc_more, memory);
+    check(static_cast<std::uint32_t>(alloc_more.gpr[3]) ==
+              0x80010004u,
+          "allocate past container enomem");
+    PpuState alloc_bad;
+    alloc_bad.gpr[11] = 350;
+    alloc_bad.gpr[3] = 0x10000;
+    alloc_bad.gpr[4] = 9999;
+    alloc_bad.gpr[5] = 0x400;
+    alloc_bad.gpr[6] = 0x26014;
+    guest::services::handle_syscall(kernel, alloc_bad, memory);
+    check(static_cast<std::uint32_t>(alloc_bad.gpr[3]) ==
+              0x80010002u,
+          "allocate unknown container einval");
 
     PpuState unknown;
     unknown.gpr[11] = 4242;
@@ -160,9 +443,11 @@ class BootServicesTest(unittest.TestCase):
     def test_boot_services_synthetic(self):
         imports = [{
             "library": "sysPrxForUser",
-            "num_func": 2,
-            "func_nids": [0x744680A2, 0x2F85C0EF],
-            "func_entries": [0x10100, 0x10120],
+            "num_func": 5,
+            "func_nids": [0x744680A2, 0x2F85C0EF, 0x8461E528,
+                          0x1573DC3F, 0x1BC200F4],
+            "func_entries": [0x10100, 0x10120, 0x10140, 0x10160,
+                             0x10180],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }]

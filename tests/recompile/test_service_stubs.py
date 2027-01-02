@@ -193,7 +193,8 @@ class ServiceStubTests(unittest.TestCase):
         }])
         symbol = result["stubs"][0]["symbol"]
         self.assertEqual(
-            result["source"].count(f"int {symbol}(Kernel& kernel"), 1)
+            result["source"].count(
+                f"std::int64_t {symbol}(Kernel& kernel"), 1)
 
         out = run_generated(result, """
     const auto* first =

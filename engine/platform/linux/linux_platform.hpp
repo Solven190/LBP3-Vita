@@ -13,6 +13,7 @@ public:
     std::optional<std::vector<std::uint8_t>> read_file(const std::string& path) override;
     bool write_file(const std::string& path, const std::vector<std::uint8_t>& bytes) override;
     std::uint64_t now_ms() override;
+    std::uint64_t now_us() override;
     void sleep_ms(std::uint32_t ms) override;
     PadState poll_pad() override;
     const char* name() const override { return "linux"; }

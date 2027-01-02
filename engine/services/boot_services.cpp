@@ -1,5 +1,6 @@
 #include "services/boot_services.hpp"
 
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -11,6 +12,8 @@ namespace {
 constexpr int kCellOk = 0;
 constexpr int kCellEinval = static_cast<int>(0x80010002u);
 constexpr int kCellEnomem = static_cast<int>(0x80010004u);
+constexpr int kCellEdeadlk = static_cast<int>(0x80010008u);
+constexpr int kCellEperm = static_cast<int>(0x80010009u);
 
 // PowerPC64 TLS ABI: the thread pointer r13 sits 0x7000 past the
 // start of the thread control block.
@@ -81,6 +84,200 @@ int sys_lwmutex_create(Kernel& kernel, PpuState& state,
     return kCellOk;
 }
 
+// sys_lwmutex_lock(sys_lwmutex_t* lwmutex, useconds_t timeout)
+// Timeout zero is SYS_NO_TIMEOUT (wait forever). One guest
+// thread runs in this runtime, so contention by another thread
+// cannot occur yet: an unlocked mutex is acquired (lock word
+// set, recursive count one), a recursive mutex already held is
+// counted again, and a non-recursive mutex already held is the
+// documented deadlock error instead of a hang no other thread
+// could end. A control block sys_lwmutex_create never saw is
+// registered from its attribute word when that word is valid,
+// as a statically initialised mutex would carry it; an all-zero
+// control block is the guest CRT's zero static initializer
+// (observed: the guest locks one and aborts on error), taken
+// as an unlocked recursive mutex (the CRT heap lock this
+// sequence serves is re-entered by its holder: the guest locks
+// it, unlocks a companion static mutex, and locks it again,
+// aborting on error) and initialised in place.
+int sys_lwmutex_lock(Kernel& kernel, PpuState& state,
+                     GuestMemory& memory) {
+    const std::uint64_t control = state.gpr[3];
+    if (control > memory.capacity() ||
+        24 > memory.capacity() - control) {
+        return kCellEinval;
+    }
+    Kernel::LwMutex* mutex = kernel.find_lwmutex(control);
+    if (mutex == nullptr) {
+        const auto attribute = guest_load(memory, control + 8, 4);
+        if (!attribute.has_value()) {
+            return kCellEinval;
+        }
+        // The attribute word sys_lwmutex_create writes is
+        // protocol | recursive, the two fields in separate
+        // nibbles (protocol 1..3, recursive 0x10 or 0x20).
+        const std::uint32_t word =
+            static_cast<std::uint32_t>(*attribute);
+        const std::uint32_t protocol = word & 0x0fu;
+        const std::uint32_t recursive = word & 0x30u;
+        if (word == 0 &&
+            guest_load(memory, control, 4).value_or(1) == 0 &&
+            guest_load(memory, control + 4, 4).value_or(1) == 0 &&
+            guest_load(memory, control + 12, 4).value_or(1) == 0 &&
+            guest_load(memory, control + 16, 4).value_or(1) == 0 &&
+            guest_load(memory, control + 20, 4).value_or(1) == 0) {
+            kernel.register_lwmutex(control, {2, 0x20});
+            guest_store(memory, control + 8, 2 | 0x20, 4);
+            mutex = kernel.find_lwmutex(control);
+        } else if (word != (protocol | recursive) || protocol < 1 ||
+            protocol > 3 ||
+            (recursive != 0x10 && recursive != 0x20)) {
+            // Name the refusal condition and the control words
+            // it was judged on, so a layout mismatch is visible
+            // in the log instead of a bare error code.
+            char detail[160];
+            std::snprintf(
+                detail, sizeof(detail),
+                "control=0x%llx words=%08llx %08llx %08llx "
+                "%08llx %08llx %08llx",
+                static_cast<unsigned long long>(control),
+                static_cast<unsigned long long>(
+                    guest_load(memory, control, 4).value_or(0)),
+                static_cast<unsigned long long>(
+                    guest_load(memory, control + 4, 4).value_or(0)),
+                static_cast<unsigned long long>(word),
+                static_cast<unsigned long long>(
+                    guest_load(memory, control + 12, 4).value_or(0)),
+                static_cast<unsigned long long>(
+                    guest_load(memory, control + 16, 4).value_or(0)),
+                static_cast<unsigned long long>(
+                    guest_load(memory, control + 20, 4).value_or(0)));
+            kernel.info("lwmutex", "lock_einval", detail);
+            return kCellEinval;
+        } else {
+            kernel.register_lwmutex(control, {protocol, recursive});
+            mutex = kernel.find_lwmutex(control);
+        }
+    }
+    if (mutex->locked &&
+        guest_load(memory, control, 4).value_or(1) == 0) {
+        // The guest released the mutex inline through its lock
+        // word between service calls; the control block is the
+        // shared state, so reconcile the registry with it.
+        mutex->locked = false;
+        mutex->recursive_count = 0;
+    }
+    if (mutex->locked && mutex->recursive != 0x20) {
+        return kCellEdeadlk;
+    }
+    mutex->locked = true;
+    ++mutex->recursive_count;
+    guest_store(memory, control, 1, 4);
+    guest_store(memory, control + 12, mutex->recursive_count, 4);
+    return kCellOk;
+}
+
+// sys_lwmutex_unlock(sys_lwmutex_t* lwmutex)
+// Releases one hold: the recursive count drops, and at zero
+// the lock word clears. Unlocking a mutex the calling thread
+// does not hold is CELL_EPERM, named in the log with the
+// control words. A control block never seen here whose lock
+// word the guest set itself (an inline atomic acquire) is
+// released and registered. One carrying the static
+// initialiser pattern in its attribute words (0x10 or 0x20,
+// the not-recursive/recursive values, with a clear lock word)
+// is likewise a held static mutex the guest expects released
+// -- observed: it unlocks such a control and aborts on error
+// -- so it transitions to unlocked and registers. The guest
+// repeats the lock/unlock pair, so the pattern reappearing on
+// a registered, unheld control is a fresh inline hold and
+// unlocks again; EPERM is for a control with no hold state.
+int sys_lwmutex_unlock(Kernel& kernel, PpuState& state,
+                       GuestMemory& memory) {
+    const std::uint64_t control = state.gpr[3];
+    if (control > memory.capacity() ||
+        24 > memory.capacity() - control) {
+        return kCellEinval;
+    }
+    Kernel::LwMutex* mutex = kernel.find_lwmutex(control);
+    if (mutex == nullptr &&
+        guest_load(memory, control, 4).value_or(0) != 0) {
+        kernel.register_lwmutex(control, {2, 0x10, true, 1});
+        mutex = kernel.find_lwmutex(control);
+    }
+    if (mutex != nullptr && !mutex->locked &&
+        guest_load(memory, control, 4).value_or(0) != 0) {
+        // Acquired inline through the lock word since the
+        // registry last saw it; reconcile before releasing.
+        mutex->locked = true;
+        mutex->recursive_count = 1;
+    }
+    if (mutex == nullptr || !mutex->locked) {
+        const std::uint64_t word4 =
+            guest_load(memory, control + 4, 4).value_or(0);
+        const std::uint64_t word8 =
+            guest_load(memory, control + 8, 4).value_or(0);
+        const auto attribute_value = [](std::uint64_t word) {
+            return word == 0x10 || word == 0x20;
+        };
+        if (guest_load(memory, control, 4).value_or(1) == 0 &&
+            attribute_value(word4) && attribute_value(word8)) {
+            char detail[128];
+            std::snprintf(
+                detail, sizeof(detail),
+                "control=0x%llx words=00000000 %08llx %08llx",
+                static_cast<unsigned long long>(control),
+                static_cast<unsigned long long>(word4),
+                static_cast<unsigned long long>(word8));
+            kernel.info("lwmutex", "unlock_static", detail);
+            kernel.register_lwmutex(
+                control,
+                {2, static_cast<std::uint32_t>(word8), false, 0});
+            return kCellOk;
+        }
+    }
+    if (mutex == nullptr || !mutex->locked) {
+        char detail[160];
+        std::snprintf(
+            detail, sizeof(detail),
+            "control=0x%llx words=%08llx %08llx %08llx "
+            "%08llx %08llx %08llx",
+            static_cast<unsigned long long>(control),
+            static_cast<unsigned long long>(
+                guest_load(memory, control, 4).value_or(0)),
+            static_cast<unsigned long long>(
+                guest_load(memory, control + 4, 4).value_or(0)),
+            static_cast<unsigned long long>(
+                guest_load(memory, control + 8, 4).value_or(0)),
+            static_cast<unsigned long long>(
+                guest_load(memory, control + 12, 4).value_or(0)),
+            static_cast<unsigned long long>(
+                guest_load(memory, control + 16, 4).value_or(0)),
+            static_cast<unsigned long long>(
+                guest_load(memory, control + 20, 4).value_or(0)));
+        kernel.info("lwmutex", "unlock_eperm", detail);
+        return kCellEperm;
+    }
+    if (--mutex->recursive_count == 0) {
+        mutex->locked = false;
+        guest_store(memory, control, 0, 4);
+    }
+    guest_store(memory, control + 12, mutex->recursive_count, 4);
+    return kCellOk;
+}
+
+// sys_time_get_system_time(): identified in the psdevwiki Fnids
+// table (and by recomputing the documented NID hash). Documented
+// as a microsecond clock, the same clock cellGcmGetLastFlipTime
+// reports; the exact prototype and epoch are not documented
+// publicly, and observed argument registers look like leftovers.
+// The value is returned in r3 at full 64-bit width from the
+// platform monotonic clock, so differences are meaningful even
+// though the epoch is this runtime's own.
+std::int64_t sys_time_get_system_time(Kernel& kernel) {
+    return static_cast<std::int64_t>(kernel.now_us());
+}
+
 } // namespace
 
 void register_boot_services(Kernel& kernel) {
@@ -94,10 +291,91 @@ void register_boot_services(Kernel& kernel) {
         [&kernel](PpuState& state, GuestMemory& memory) {
             return sys_lwmutex_create(kernel, state, memory);
         });
+    kernel.register_guest_service(
+        "sysPrxForUser:0x1573dc3f",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            return sys_lwmutex_lock(kernel, state, memory);
+        });
+    kernel.register_guest_service(
+        "sysPrxForUser:0x1bc200f4",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            return sys_lwmutex_unlock(kernel, state, memory);
+        });
+    kernel.register_guest_service(
+        "sysPrxForUser:0x8461e528",
+        [&kernel](PpuState&, GuestMemory&) {
+            return sys_time_get_system_time(kernel);
+        });
 }
 
 void handle_syscall(Kernel& kernel, PpuState& state, GuestMemory& memory) {
     const std::uint64_t number = state.gpr[11];
+    if (number == 324) {
+        // sys_memory_container_create(container*, size): the
+        // PSL1GHT sys/memory.h prototype
+        // sysMemContainerCreate(sys_mem_container_t*, size_t)
+        // is lv2syscall2(324, container, size). A container of
+        // the requested size is reserved in guest memory and
+        // its id written through the out-pointer as a u32.
+        const std::uint64_t out = state.gpr[3];
+        const std::uint64_t size = state.gpr[4];
+        if (size == 0 || out > memory.capacity() ||
+            4 > memory.capacity() - out) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEinval));
+            return;
+        }
+        const auto block = memory.allocate(
+            static_cast<std::size_t>(size), 0x100000);
+        if (!block.has_value()) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEnomem));
+            return;
+        }
+        const std::uint32_t id =
+            kernel.create_memory_container(*block, size);
+        guest_store(memory, out, id, 4);
+        state.gpr[3] = kCellOk;
+        return;
+    }
+    if (number == 350) {
+        // sys_memory_allocate_from_container(size, container,
+        // flags, alloc_addr*): the PSL1GHT sys/memory.h
+        // prototype sysMemAllocateFromContainer(size_t,
+        // sys_mem_container_t, u64, sys_mem_addr_t*) is
+        // lv2syscall4(350, ...). Flags carry the page size
+        // (SYS_MEMORY_PAGE_SIZE_64K 0x200, _1M 0x400) plus the
+        // documented access-right and protection bits; the
+        // allocation is carved from the container at page
+        // alignment and its address written as a u32.
+        const std::uint64_t size = state.gpr[3];
+        const auto container =
+            static_cast<std::uint32_t>(state.gpr[4]);
+        const std::uint64_t flags = state.gpr[5];
+        const std::uint64_t out = state.gpr[6];
+        constexpr std::uint64_t kKnownFlags =
+            0xfu | 0xf0u | 0x200u | 0x400u | 0x40000u | 0x80000u;
+        const std::uint64_t alignment =
+            (flags & 0x400u) ? 0x100000u : 0x10000u;
+        if (size == 0 || (flags & ~kKnownFlags) != 0 ||
+            kernel.memory_container(container) == nullptr ||
+            out > memory.capacity() ||
+            4 > memory.capacity() - out) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEinval));
+            return;
+        }
+        const auto address = kernel.allocate_from_container(
+            container, size, alignment);
+        if (!address.has_value()) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEnomem));
+            return;
+        }
+        guest_store(memory, out, *address, 4);
+        state.gpr[3] = kCellOk;
+        return;
+    }
     if (number == 352) {
         // sys_memory_get_user_memory_size(mem_info*): documented
         // {u32 total, u32 available}. This runtime reports its own

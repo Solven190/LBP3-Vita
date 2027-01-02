@@ -23,6 +23,9 @@ public:
     virtual bool write_file(const std::string& path,
                             const std::vector<std::uint8_t>& bytes) = 0;
     virtual std::uint64_t now_ms() = 0;
+    // Monotonic microseconds; platforms with a finer clock
+    // override this instead of deriving it from milliseconds.
+    virtual std::uint64_t now_us() { return now_ms() * 1000; }
     virtual void sleep_ms(std::uint32_t ms) = 0;
     virtual PadState poll_pad() = 0;
     virtual const char* name() const = 0;

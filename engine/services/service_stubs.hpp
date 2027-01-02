@@ -16,7 +16,8 @@ struct ServiceStub {
     std::uint32_t nid;
     const char* service;
     std::uint64_t entry;
-    int (*call)(Kernel& kernel, PpuState& state, GuestMemory& memory);
+    std::int64_t (*call)(Kernel& kernel, PpuState& state,
+                         GuestMemory& memory);
 };
 
 // Variable and TLS imports are recorded, never faked as callable
