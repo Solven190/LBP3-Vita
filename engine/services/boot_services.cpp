@@ -604,6 +604,67 @@ void register_boot_services(Kernel& kernel) {
             return kCellOk;
         });
     kernel.register_guest_service(
+        "cellSysutil:0x1e7bff94",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellSysCacheMount(param): identified by recomputing
+            // the documented NID hash. The param block carries
+            // cacheId[32] in and getCachePath out; mounting the
+            // system cache partition reports the cleared result
+            // and writes the cache path. A null param or an
+            // unterminated cache id is the documented param
+            // error family (negative).
+            const std::uint64_t param = state.gpr[3];
+            if (param == 0 || param > memory.capacity() ||
+                32 > memory.capacity() - param)
+                return kCellEinval;
+            std::string cache_id;
+            for (int i = 0; i < 32; ++i) {
+                const auto byte =
+                    guest_load(memory, param + i, 1);
+                if (!byte.has_value())
+                    return kCellEinval;
+                if (*byte == 0)
+                    break;
+                cache_id.push_back(
+                    static_cast<char>(*byte));
+                if (i == 31)
+                    return kCellEinval;
+            }
+            const std::string path =
+                "/dev_hdd1/cache/" + cache_id;
+            const std::uint64_t out = param + 32;
+            if (out > memory.capacity() ||
+                path.size() + 1 > memory.capacity() - out)
+                return kCellEinval;
+            for (std::size_t i = 0; i <= path.size(); ++i)
+                guest_store(memory, out + i,
+                            i < path.size()
+                                ? static_cast<std::uint8_t>(
+                                      path[i])
+                                : std::uint8_t{0},
+                            1);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_fs:0x7de6dced",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellFsStat(path, stat): identified by recomputing
+            // the documented NID hash. The converted data
+            // folder exists in this runtime, so the stat
+            // record (48 bytes, mode first) reports a
+            // directory with zero size and times.
+            const std::uint64_t path = state.gpr[3];
+            const std::uint64_t stat = state.gpr[4];
+            if (path == 0 || path >= memory.capacity() ||
+                stat > memory.capacity() ||
+                48 > memory.capacity() - stat)
+                return kCellEinval;
+            for (int i = 0; i < 48; i += 8)
+                guest_store(memory, stat + i, 0, 8);
+            guest_store(memory, stat, 0x4000, 4);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
         "sysPrxForUser:0x8461e528",
         [&kernel](PpuState&, GuestMemory&) {
             return sys_time_get_system_time(kernel);

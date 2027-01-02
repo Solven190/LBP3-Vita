@@ -1028,6 +1028,56 @@ int main() {
     check(static_cast<std::int64_t>(data_check.gpr[3]) < 0,
           "cellGameDataCheck bad type refused");
 
+    // cellSysCacheMount(param): identified by recomputing the
+    // documented NID hash. Param carries cacheId[32] then the
+    // getCachePath output field; the guest treats a negative
+    // return as init failure.
+    PpuState cache_mount;
+    const auto* cache_mount_stub =
+        guest::services::find_service_stub(0x104A0);
+    check(cache_mount_stub != nullptr, "cellSysCache stub bound");
+    std::memset(memory.data(0x28400), 0, 1088);
+    std::memcpy(memory.data(0x28400), "TESTID", 7);
+    cache_mount.gpr[3] = 0x28400;
+    cache_mount.lr = 0x5000;
+    if (cache_mount_stub)
+        cache_mount_stub->call(kernel, cache_mount, memory);
+    check(static_cast<std::int64_t>(cache_mount.gpr[3]) == 0,
+          "cellSysCacheMount ok");
+    check(std::strcmp(reinterpret_cast<const char*>(
+              memory.data(0x28400 + 32)),
+              "/dev_hdd1/cache/TESTID") == 0,
+          "cellSysCacheMount path written");
+    cache_mount.gpr[3] = 0;
+    if (cache_mount_stub)
+        cache_mount_stub->call(kernel, cache_mount, memory);
+    check(static_cast<std::int64_t>(cache_mount.gpr[3]) < 0,
+          "cellSysCacheMount null refused");
+
+    // cellFsStat(path, stat): identified by recomputing the
+    // documented NID hash. The converted data folder exists,
+    // so the stat reports a directory.
+    PpuState fs_stat;
+    const auto* fs_stat_stub =
+        guest::services::find_service_stub(0x104C0);
+    check(fs_stat_stub != nullptr, "cellFsStat stub bound");
+    std::memcpy(memory.data(0x28800), "/dev_hdd1/cache", 16);
+    std::memset(memory.data(0x28900), 0xAA, 48);
+    fs_stat.gpr[3] = 0x28800;
+    fs_stat.gpr[4] = 0x28900;
+    fs_stat.lr = 0x5000;
+    if (fs_stat_stub)
+        fs_stat_stub->call(kernel, fs_stat, memory);
+    check(static_cast<std::int64_t>(fs_stat.gpr[3]) == 0,
+          "cellFsStat ok");
+    check(guest_load(memory, 0x28900, 4).value_or(0) == 0x4000,
+          "cellFsStat directory mode");
+    fs_stat.gpr[3] = 0;
+    if (fs_stat_stub)
+        fs_stat_stub->call(kernel, fs_stat, memory);
+    check(static_cast<std::int64_t>(fs_stat.gpr[3]) < 0,
+          "cellFsStat null refused");
+
     PpuState unknown;
     unknown.gpr[11] = 4242;
     guest::services::handle_syscall(kernel, unknown, memory);
@@ -1054,9 +1104,9 @@ class BootServicesTest(unittest.TestCase):
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "cellSysutil",
-            "num_func": 2,
-            "func_nids": [0x9D98AFA0, 0x189A74DA],
-            "func_entries": [0x101C0, 0x101E0],
+            "num_func": 3,
+            "func_nids": [0x9D98AFA0, 0x189A74DA, 0x1E7BFF94],
+            "func_entries": [0x101C0, 0x101E0, 0x104A0],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
@@ -1092,6 +1142,13 @@ class BootServicesTest(unittest.TestCase):
             "num_func": 6,
             "func_nids": [0x39567781, 0xA7FABF4D, 0xE3BF9A28, 0x1C25470D, 0x3741ECC7, 0x623CD2DC],
             "func_entries": [0x10340, 0x10360, 0x10380, 0x103A0, 0x103C0, 0x10400],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "sys_fs",
+            "num_func": 1,
+            "func_nids": [0x7DE6DCED],
+            "func_entries": [0x104C0],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
