@@ -70,7 +70,7 @@ def cmpli_bf(bf, ra, imm):
 def rldic(rt, ra, sh, mb):
     return ((30 << 26) | (ra << 21) | (rt << 16) |
             ((sh & 31) << 11) | ((mb & 31) << 6) |
-            ((mb >> 5) << 7) | (2 << 2) | ((sh >> 5) << 1))
+            ((mb >> 5) << 5) | (2 << 2) | ((sh >> 5) << 1))
 
 
 # Offset-table layout (index: instruction), TOC slot at word 30
@@ -82,7 +82,7 @@ def rldic(rt, ra, sh, mb):
 #  4 default: r3 = 99   17 case2: r3 = 30
 #  5 b done             18 b done
 #  6 dispatch: lwz r11, toc_slot(r2)
-#  7 r9 = rldic r4, 2, 60   19 done: mtlr r6
+#  7 r9 = rldic r4, 2, 30   19 done: mtlr r6
 #  8 r0 = lwzx r9, r11      20 blr
 #  9 extsw r0, r0           21..23 table offsets
 # 10 add r0, r0, r11
@@ -102,7 +102,7 @@ def offset_switch_words(index):
         d(14, 3, 0, 99),           # default
         b_insn(56),                # b done (word 19)
         d(32, 11, 2, 0),          # lwz r11, 0(r2) TOC slot
-        rldic(9, 4, 2, 60),
+        rldic(9, 4, 2, 30),
         x(23, 0, 9, 11),           # lwzx r0, r9, r11
         x(986, 0, 0, 0),           # extsw r0, r0
         x(266, 0, 0, 11),          # add r0, r0, r11
@@ -125,20 +125,20 @@ def offset_switch_words(index):
 
 def rldicr(rt, ra, sh, mb):
     return ((30 << 26) | (ra << 21) | (rt << 16) |
-            ((sh & 31) << 11) | ((mb & 63) << 5) |
+            ((sh & 31) << 11) | ((mb & 31) << 6) | ((mb >> 5) << 5) |
             (1 << 2) | ((sh >> 5) << 1))
 
 
 def rldicl(rt, ra, sh, mb):
     return ((30 << 26) | (ra << 21) | (rt << 16) |
-            ((sh & 31) << 11) | ((mb & 63) << 5) |
+            ((sh & 31) << 11) | ((mb & 31) << 6) | ((mb >> 5) << 5) |
             ((sh >> 5) << 1))
 
 
 # Offset-table variant seen in real code: bounds check branches
 # greater-than to the default, fallthrough copies the index with
 # rldicl, loads the table base from the TOC, scales with rldicr
-# sh=2 mb=59, then lwzx/extsw/add/mtctr/bcctr as above.
+# sh=2 mb=61, then lwzx/extsw/add/mtctr/bcctr as above.
 RLDICR_CASES = (BASE + 48, BASE + 56, BASE + 64)
 RLDICR_DEFAULT = BASE + 72
 RLDICR_TABLE = BASE + 84
@@ -150,9 +150,9 @@ def rldicr_switch_words(index):
         d(14, 4, 0, index),
         cmpli_bf(7, 4, 2),
         bc(12, 29, 60),            # bc gt -> default (word 18)
-        rldicl(31, 4, 0, 1),       # index copy, top bit clear
+        rldicl(31, 4, 0, 32),      # index copy, low word kept
         d(32, 11, 2, 0),           # lwz r11, 0(r2) TOC slot
-        rldicr(9, 31, 2, 59),
+        rldicr(9, 31, 2, 61),
         x(23, 0, 9, 11),           # lwzx r0, r9, r11
         x(986, 0, 0, 0),           # extsw r0, r0
         x(266, 0, 0, 11),          # add r0, r0, r11

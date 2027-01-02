@@ -300,7 +300,7 @@ def _offset_jump_table_at(words, base, end, site, toc):
     block; fallthrough is the default. The dispatch block is seven
     contiguous instructions: lwz loading the table base from a
     TOC slot (so the TOC must be known), rldic scaling the index
-    by 4 (sh=2, mb=60), lwzx loading a signed offset, extsw,
+    by 4 (sh=2, mb=30), lwzx loading a signed offset, extsw,
     add of offset and table base, mtctr, bcctr. Entries are
     signed offsets from the table base. A partial shape returns
     None; a full shape with a bad table or entry is a named
@@ -346,7 +346,7 @@ def _offset_jump_table_at(words, base, end, site, toc):
         return None
     offset_reg = scale.ops["rt"]
     if scale.ops["ra"] != index or \
-            (scale.ops["sh"], scale.ops["mb"]) != (2, 60):
+            (scale.ops["sh"], scale.ops["mb"]) != (2, 30):
         return None
     target_reg = lwzx.ops["rt"]
     if {lwzx.ops["ra"], lwzx.ops["rb"]} != {offset_reg, table_reg}:
@@ -393,9 +393,9 @@ def _offset_jump_table_rldicr_at(words, base, end, site, toc):
     A prologue may sit between the bounds check and dispatch:
     within a short window after the cmpli there is a branch
     greater-than to the default block, an rldicl copy of the
-    index (sh=0, mb=1), and the dispatch sequence lwz loading
+    index (sh=0, mb=32), and the dispatch sequence lwz loading
     the table base from a TOC slot, rldicr scaling the copy by
-    4 (sh=2, mb=59), lwzx, extsw, add, mtctr, bcctr. Entries
+    4 (sh=2, mb=61), lwzx, extsw, add, mtctr, bcctr. Entries
     are signed offsets from the table base. A partial shape
     returns None; a full shape with a bad table or entry is a
     named error.
@@ -424,7 +424,7 @@ def _offset_jump_table_rldicr_at(words, base, end, site, toc):
                 ins.ops["bi"] == cmp_ins.ops["bf"] * 4 + 1:
             default = ins.ops["li"]
         if ins.mnemonic == "rldicl" and ins.ops["ra"] == index \
-                and (ins.ops["sh"], ins.ops["mb"]) == (0, 1):
+                and (ins.ops["sh"], ins.ops["mb"]) == (0, 32):
             copies.add(ins.ops["rt"])
     if default is None or not copies:
         return None
@@ -450,7 +450,7 @@ def _offset_jump_table_rldicr_at(words, base, end, site, toc):
             continue
         offset_reg = scale.ops["rt"]
         if scale.ops["ra"] not in copies or \
-                (scale.ops["sh"], scale.ops["mb"]) != (2, 59):
+                (scale.ops["sh"], scale.ops["mb"]) != (2, 61):
             continue
         target_reg = lwzx.ops["rt"]
         if {lwzx.ops["ra"], lwzx.ops["rb"]} != \

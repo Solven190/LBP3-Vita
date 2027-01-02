@@ -322,7 +322,9 @@ def decode(word, address=0):
     if op == 30:  # rld* rotate double, MD/MDS forms
         xo_md = (word >> 2) & 7
         xo_mds = (word >> 1) & 15
-        mb = (word >> 5) & 63
+        # Mask field is split: low five bits at 6..10, high bit
+        # at bit 5 (not a contiguous six-bit field at 5..10).
+        mb = ((word >> 6) & 31) | (((word >> 5) & 1) << 5)
         if xo_mds in _MDS_FORM:
             mnemonic = _MDS_FORM[xo_mds]
             ops = {"rt": f["ra"], "ra": f["rt"], "rb": f["rb"],

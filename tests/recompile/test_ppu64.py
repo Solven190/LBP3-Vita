@@ -19,14 +19,16 @@ def ds(op, rt, ra, disp, xo):
 
 
 def md(rs, ra, sh, mb, xo, rc=0):
-    # MD form: shift low five bits at 11..15, high bit at bit 30.
+    # MD form: mask low five bits at 6..10, high bit at bit 5;
+    # shift low five bits at 11..15, high bit at bit 1.
     return ((30 << 26) | (rs << 21) | (ra << 16) | ((sh & 31) << 11)
-            | ((mb & 63) << 5) | (xo << 2) | ((sh >> 5) << 1) | rc)
+            | ((mb & 31) << 6) | ((mb >> 5) << 5) | (xo << 2)
+            | ((sh >> 5) << 1) | rc)
 
 
 def mds(rs, ra, rb, mb, xo, rc=0):
     return ((30 << 26) | (rs << 21) | (ra << 16) | (rb << 11)
-            | ((mb & 63) << 5) | (xo << 1) | rc)
+            | ((mb & 31) << 6) | ((mb >> 5) << 5) | (xo << 1) | rc)
 
 
 def d(op, rt, ra, imm):
@@ -133,10 +135,12 @@ class Ppu64Tests(unittest.TestCase):
             (md(3, 5, 40, 24, 0), 0x0123456789ABCDEF, 0,
              rotl(0x0123456789ABCDEF, 40) & mask64(24, 63)),
             (md(3, 5, 1, 62, 1), 0x8000000000000001, 0,
-             rotl(0x8000000000000001, 1) & mask64(62, 63)),
-            # Scaling a small index by 4: rotate left 2 under the
-            # low mask bits 59..63 keeps 12, not 0.
-            (md(3, 5, 2, 59, 1), 3, 0, 12),
+             rotl(0x8000000000000001, 1) & mask64(0, 62)),
+            # Scaling a small index by 4: rotate left 2 under mask
+            # bits 0..61 keeps 12, not 0.
+            (md(3, 5, 2, 61, 1), 3, 0, 12),
+            # Alignment residue: rldicl mb=61 keeps src & 7.
+            (md(3, 5, 0, 61, 0), 0x10000010, 0, 0),
             (md(3, 5, 63, 63, 2), 0x0123456789ABCDEF, 0,
              rotl(0x0123456789ABCDEF, 63) & mask64(63, 0)),
             (md(3, 5, 8, 8, 3), 0xFF, 0x0123456789ABCDEF,
@@ -144,8 +148,8 @@ class Ppu64Tests(unittest.TestCase):
              | (rotl(0xFF, 8) & mask64(8, 63 - 8))),
             (mds(3, 5, 4, 0, 8), 0x8000000000000001, 65,
              rotl(0x8000000000000001, 1)),
-            (mds(3, 5, 4, 63, 9), 0x0123456789ABCDEF, 64,
-             rotl(0x0123456789ABCDEF, 0) & mask64(63, 63)),
+            (mds(3, 5, 4, 62, 9), 0x0123456789ABCDEF, 64,
+             rotl(0x0123456789ABCDEF, 0) & mask64(0, 62)),
         ]
         for word, a, b, want in cases:
             with self.subTest(word=hex(word)):
