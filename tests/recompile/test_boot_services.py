@@ -1452,6 +1452,119 @@ int main() {
     check(static_cast<std::int64_t>(addr_off.gpr[3]) < 0,
           "cellGcmAddressToOffset null refused");
 
+    // cellGcmSetTile(index, location, offset, size, pitch,
+    // comp, base, bank) and cellGcmSetDisplayBuffer(id,
+    // offset, pitch, width, height): identified by
+    // recomputing the documented NID hash; bounds and
+    // recorded state follow the public ps3recomp cellGcmSys
+    // implementation (MIT, reference only): tile index < 15,
+    // display buffer id < 8, out-of-range is refused.
+    PpuState tile;
+    const auto* tile_stub =
+        guest::services::find_service_stub(0x10620);
+    check(tile_stub != nullptr, "set tile stub bound");
+    tile.gpr[3] = 0; tile.gpr[4] = 0; tile.gpr[5] = 0;
+    tile.gpr[6] = 0x100000; tile.gpr[7] = 0x1400;
+    tile.gpr[8] = 0; tile.gpr[9] = 0; tile.gpr[10] = 0;
+    tile.lr = 0x5000;
+    if (tile_stub) tile_stub->call(kernel, tile, memory);
+    check(static_cast<std::int64_t>(tile.gpr[3]) == 0,
+          "cellGcmSetTile ok");
+    tile.gpr[3] = 15;
+    if (tile_stub) tile_stub->call(kernel, tile, memory);
+    check(static_cast<std::int64_t>(tile.gpr[3]) < 0,
+          "cellGcmSetTile index refused");
+    PpuState disp;
+    const auto* disp_stub =
+        guest::services::find_service_stub(0x10640);
+    check(disp_stub != nullptr, "set display stub bound");
+    disp.gpr[3] = 0; disp.gpr[4] = 0; disp.gpr[5] = 0x1400;
+    disp.gpr[6] = 1280; disp.gpr[7] = 720;
+    disp.lr = 0x5000;
+    if (disp_stub) disp_stub->call(kernel, disp, memory);
+    check(static_cast<std::int64_t>(disp.gpr[3]) == 0,
+          "cellGcmSetDisplayBuffer ok");
+    disp.gpr[3] = 8;
+    if (disp_stub) disp_stub->call(kernel, disp, memory);
+    check(static_cast<std::int64_t>(disp.gpr[3]) < 0,
+          "cellGcmSetDisplayBuffer id refused");
+
+    // cellGcmGetLabelAddress(index): identified by
+    // recomputing the documented NID hash. Returns a guest
+    // address into a 256-label window, 16-byte spaced, per
+    // the public ps3recomp cellGcmSys implementation (MIT,
+    // reference only); the guest polls/writes labels there.
+    PpuState label;
+    const auto* label_stub =
+        guest::services::find_service_stub(0x10660);
+    check(label_stub != nullptr, "get label stub bound");
+    label.gpr[3] = 64;
+    label.lr = 0x5000;
+    if (label_stub) label_stub->call(kernel, label, memory);
+    const std::uint64_t label64 = label.gpr[3];
+    check(label64 != 0 &&
+              static_cast<std::int64_t>(label64) > 0,
+          "cellGcmGetLabelAddress returns address");
+    label.gpr[3] = 65;
+    if (label_stub) label_stub->call(kernel, label, memory);
+    check(label.gpr[3] == label64 + 16,
+          "cellGcmGetLabelAddress stride 16");
+    check(guest_store(memory, label64, 2, 4) &&
+              guest_load(memory, label64, 4).value_or(99) == 2,
+          "label slot writable");
+
+    // cellGcmSetVBlankHandler(handler) and
+    // cellGcmSetDebugOutputLevel(level): identified by
+    // recomputing the documented NID hash; both void and
+    // recorded, per the public ps3recomp cellGcmSys
+    // implementation (MIT, reference only). No vblank
+    // delivery is claimed yet.
+    PpuState vblank;
+    const auto* vblank_stub =
+        guest::services::find_service_stub(0x10680);
+    check(vblank_stub != nullptr, "vblank stub bound");
+    vblank.gpr[3] = 0x12340;
+    vblank.lr = 0x5000;
+    if (vblank_stub) vblank_stub->call(kernel, vblank, memory);
+    check(static_cast<std::int64_t>(vblank.gpr[3]) == 0,
+          "cellGcmSetVBlankHandler ok");
+    PpuState debug_level;
+    const auto* debug_stub =
+        guest::services::find_service_stub(0x106A0);
+    check(debug_stub != nullptr, "debug level stub bound");
+    debug_level.gpr[3] = 2;
+    debug_level.lr = 0x5000;
+    if (debug_stub) debug_stub->call(kernel, debug_level, memory);
+    check(static_cast<std::int64_t>(debug_level.gpr[3]) == 0,
+          "cellGcmSetDebugOutputLevel ok");
+
+    // sceNp2Init(poolSize, pool) and
+    // sceNpManagerRegisterCallback(callback, arg):
+    // identified by recomputing the documented NID hash;
+    // signatures and init/record behaviour follow the
+    // public ps3recomp sceNp implementation (MIT,
+    // reference only). No online/sign-in is claimed.
+    PpuState np_init;
+    const auto* np_init_stub =
+        guest::services::find_service_stub(0x106C0);
+    check(np_init_stub != nullptr, "np2 init stub bound");
+    np_init.gpr[3] = 0x20000;
+    np_init.gpr[4] = 0x29300;
+    np_init.lr = 0x5000;
+    if (np_init_stub) np_init_stub->call(kernel, np_init, memory);
+    check(static_cast<std::int64_t>(np_init.gpr[3]) == 0,
+          "sceNp2Init ok");
+    PpuState np_cb;
+    const auto* np_cb_stub =
+        guest::services::find_service_stub(0x106E0);
+    check(np_cb_stub != nullptr, "np callback stub bound");
+    np_cb.gpr[3] = 0x12340;
+    np_cb.gpr[4] = 0x29400;
+    np_cb.lr = 0x5000;
+    if (np_cb_stub) np_cb_stub->call(kernel, np_cb, memory);
+    check(static_cast<std::int64_t>(np_cb.gpr[3]) == 0,
+          "sceNpManagerRegisterCallback ok");
+
     PpuState unknown;
     unknown.gpr[11] = 4242;
     guest::services::handle_syscall(kernel, unknown, memory);
@@ -1527,9 +1640,23 @@ class BootServicesTest(unittest.TestCase):
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "cellGcmSys",
-            "num_func": 5,
-            "func_nids": [0x15BAE46B, 0x055BD74D, 0x4AE8D215, 0xE315A0B2, 0x21AC3697],
-            "func_entries": [0x10520, 0x10580, 0x105C0, 0x105E0, 0x10600],
+            "num_func": 10,
+            "func_nids": [0x15BAE46B, 0x055BD74D, 0x4AE8D215, 0xE315A0B2, 0x21AC3697, 0xD0B1D189, 0xA53D12AE, 0xF80196C1, 0xA91B0402, 0x51C9D62B],
+            "func_entries": [0x10520, 0x10580, 0x105C0, 0x105E0, 0x10600, 0x10620, 0x10640, 0x10660, 0x10680, 0x106A0],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "sceNp2",
+            "num_func": 1,
+            "func_nids": [0x41251F74],
+            "func_entries": [0x106C0],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "sceNp",
+            "num_func": 1,
+            "func_nids": [0xE7DCD3B4],
+            "func_entries": [0x106E0],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {

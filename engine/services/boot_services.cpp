@@ -999,6 +999,105 @@ void register_boot_services(Kernel& kernel) {
             return kCellEinval;
         });
     kernel.register_guest_service(
+        "cellGcmSys:0xd0b1d189",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellGcmSetTile(index, location, offset, size,
+            // pitch, comp, base, bank): identified by
+            // recomputing the documented NID hash. Bounds
+            // (index < 15) and recorded state follow the
+            // public ps3recomp cellGcmSys implementation
+            // (MIT, reference only); no tile hardware or
+            // rendering is claimed yet.
+            if (state.gpr[3] >= 15)
+                return kCellEinval;
+            kernel.set_gcm_tile(
+                state.gpr[3],
+                {state.gpr[4], state.gpr[5], state.gpr[6],
+                 state.gpr[7], state.gpr[8], state.gpr[9],
+                 state.gpr[10]});
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGcmSys:0xa53d12ae",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellGcmSetDisplayBuffer(id, offset, pitch,
+            // width, height): identified by recomputing the
+            // documented NID hash. Bounds (id < 8) and
+            // recorded state follow the public ps3recomp
+            // cellGcmSys implementation (MIT, reference
+            // only); no scanout/present is claimed yet.
+            if (state.gpr[3] >= 8)
+                return kCellEinval;
+            kernel.set_gcm_display_buffer(
+                state.gpr[3],
+                {state.gpr[4], state.gpr[5], state.gpr[6],
+                 state.gpr[7]});
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGcmSys:0xf80196c1",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellGcmGetLabelAddress(index): identified by
+            // recomputing the documented NID hash. Returns a
+            // guest address into a 256-label window, 16-byte
+            // spaced, per the public ps3recomp cellGcmSys
+            // implementation (MIT, reference only); the
+            // window lives in guest memory so the title can
+            // poll and write labels. No RSX label writes are
+            // claimed yet.
+            if (kernel.gcm_label_base() == 0) {
+                const auto base = memory.allocate(256 * 16, 16);
+                if (!base.has_value())
+                    return static_cast<std::int64_t>(kCellEinval);
+                kernel.set_gcm_label_base(*base);
+            }
+            return static_cast<std::int64_t>(
+                kernel.gcm_label_base() +
+                (state.gpr[3] & 0xFF) * 16);
+        });
+    kernel.register_guest_service(
+        "cellGcmSys:0xa91b0402",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellGcmSetVBlankHandler(handler): identified
+            // by recomputing the documented NID hash. Void;
+            // the handler descriptor is recorded. No vblank
+            // delivery is claimed yet.
+            kernel.set_gcm_vblank_handler(state.gpr[3]);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGcmSys:0x51c9d62b",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellGcmSetDebugOutputLevel(level): identified
+            // by recomputing the documented NID hash. Void;
+            // the level is recorded.
+            kernel.set_gcm_debug_level(state.gpr[3]);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sceNp2:0x41251f74",
+        [&kernel](PpuState&, GuestMemory&) {
+            // sceNp2Init(poolSize, pool): identified by
+            // recomputing the documented NID hash; NP init
+            // for libsceNp2 titles per the public ps3recomp
+            // sceNp implementation (MIT, reference only).
+            // Recorded only; no online/sign-in claimed.
+            kernel.set_np_initialized(true);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sceNp:0xe7dcd3b4",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // sceNpManagerRegisterCallback(callback, arg):
+            // identified by recomputing the documented NID
+            // hash; recorded per the public ps3recomp sceNp
+            // implementation (MIT, reference only). No
+            // callback delivery is claimed yet.
+            kernel.set_np_manager_callback(state.gpr[3],
+                                           state.gpr[4]);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
         "sysPrxForUser:0x8461e528",
         [&kernel](PpuState&, GuestMemory&) {
             return sys_time_get_system_time(kernel);

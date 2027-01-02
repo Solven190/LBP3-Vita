@@ -312,6 +312,81 @@ public:
     }
     std::uint64_t gcm_flip_mode() const { return gcm_flip_mode_; }
 
+    // Tile and display-buffer setup recorded by
+    // cellGcmSetTile / cellGcmSetDisplayBuffer; no RSX
+    // rendering or scanout is claimed yet.
+    struct GcmTile {
+        std::uint64_t location = 0;
+        std::uint64_t offset = 0;
+        std::uint64_t size = 0;
+        std::uint64_t pitch = 0;
+        std::uint64_t comp = 0;
+        std::uint64_t base = 0;
+        std::uint64_t bank = 0;
+    };
+    void set_gcm_tile(std::uint64_t index, GcmTile tile) {
+        gcm_tiles_[index] = tile;
+    }
+    const std::unordered_map<std::uint64_t, GcmTile>&
+    gcm_tiles() const {
+        return gcm_tiles_;
+    }
+    struct GcmDisplayBuffer {
+        std::uint64_t offset = 0;
+        std::uint64_t pitch = 0;
+        std::uint64_t width = 0;
+        std::uint64_t height = 0;
+    };
+    void set_gcm_display_buffer(std::uint64_t id,
+                                GcmDisplayBuffer buffer) {
+        gcm_display_buffers_[id] = buffer;
+    }
+    const std::unordered_map<std::uint64_t, GcmDisplayBuffer>&
+    gcm_display_buffers() const {
+        return gcm_display_buffers_;
+    }
+
+    // Guest address of the GCM label window (256 labels,
+    // 16-byte spaced), allocated on first request.
+    std::uint64_t gcm_label_base() const {
+        return gcm_label_base_;
+    }
+    void set_gcm_label_base(std::uint64_t base) {
+        gcm_label_base_ = base;
+    }
+
+    // VBlank handler descriptor and debug output level
+    // recorded by cellGcmSetVBlankHandler /
+    // cellGcmSetDebugOutputLevel; no vblank delivery yet.
+    void set_gcm_vblank_handler(std::uint64_t handler) {
+        gcm_vblank_handler_ = handler;
+    }
+    std::uint64_t gcm_vblank_handler() const {
+        return gcm_vblank_handler_;
+    }
+    void set_gcm_debug_level(std::uint64_t level) {
+        gcm_debug_level_ = level;
+    }
+    std::uint64_t gcm_debug_level() const {
+        return gcm_debug_level_;
+    }
+
+    // NP initialisation and manager callback recorded by
+    // sceNp2Init / sceNpManagerRegisterCallback; no online
+    // or sign-in behaviour is claimed yet.
+    void set_np_initialized(bool initialized) {
+        np_initialized_ = initialized;
+    }
+    bool np_initialized() const { return np_initialized_; }
+    void set_np_manager_callback(std::uint64_t callback,
+                                 std::uint64_t arg) {
+        np_manager_callback_ = callback;
+        np_manager_callback_arg_ = arg;
+    }
+    std::uint64_t np_manager_callback() const {
+        return np_manager_callback_;
+    }
+
     // Debug exception-handler mask recorded by syscall 988.
     void set_exception_handler_mask(std::uint64_t mask) {
         exception_handler_mask_ = mask;
@@ -352,6 +427,15 @@ private:
     std::optional<GcmContext> gcm_context_;
     std::optional<VideoOutConfig> video_out_config_;
     std::uint64_t gcm_flip_mode_ = 0;
+    std::unordered_map<std::uint64_t, GcmTile> gcm_tiles_;
+    std::unordered_map<std::uint64_t, GcmDisplayBuffer>
+        gcm_display_buffers_;
+    std::uint64_t gcm_label_base_ = 0;
+    std::uint64_t gcm_vblank_handler_ = 0;
+    std::uint64_t gcm_debug_level_ = 0;
+    bool np_initialized_ = false;
+    std::uint64_t np_manager_callback_ = 0;
+    std::uint64_t np_manager_callback_arg_ = 0;
 };
 
 } // namespace lbp3
