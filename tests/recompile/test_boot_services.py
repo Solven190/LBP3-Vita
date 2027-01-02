@@ -1913,6 +1913,21 @@ int main() {
         check(static_cast<std::int64_t>(st.gpr[3]) == 0,
               "_cellGcmSetFlipCommand ok");
     }
+    {
+        // cellMouseGetInfo(info): no mouse library is
+        // initialised in this runtime, so the documented
+        // CELL_MOUSE_ERROR_UNINITIALIZED is returned and the
+        // record is left untouched.
+        guest_store(memory, 0x22500, 0x11223344, 4);
+        PpuState st; st.lr = 0x5000; st.gpr[3] = 0x22500;
+        const auto* stub = guest::services::find_service_stub(0x109C0);
+        check(stub != nullptr, "mouse info stub bound");
+        if (stub) stub->call(kernel, st, memory);
+        check(static_cast<std::uint32_t>(st.gpr[3]) == 0x80121204u,
+              "cellMouseGetInfo uninitialized");
+        check(guest_load(memory, 0x22500, 4).value_or(0) == 0x11223344,
+              "cellMouseGetInfo record untouched");
+    }
 
 
     PpuState unknown;
@@ -2077,6 +2092,13 @@ class BootServicesTest(unittest.TestCase):
             "num_func": 1,
             "func_nids": [0x21397818],
             "func_entries": [0x109A0],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "sys_io",
+            "num_func": 1,
+            "func_nids": [0x5BAF30FB],
+            "func_entries": [0x109C0],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }]

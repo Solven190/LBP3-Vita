@@ -1470,6 +1470,16 @@ void register_boot_services(Kernel& kernel) {
             return kCellOk;
         });
     kernel.register_guest_service(
+        "sys_io:0x5baf30fb",
+        [](PpuState&, GuestMemory&) {
+            // cellMouseGetInfo(info): identified by recomputing
+            // the documented NID hash. No mouse library is
+            // initialised in this runtime, so the documented
+            // CELL_MOUSE_ERROR_UNINITIALIZED is returned and
+            // the record is left untouched.
+            return static_cast<int>(0x80121204u);
+        });
+    kernel.register_guest_service(
         "sysPrxForUser:0x8461e528",
         [&kernel](PpuState&, GuestMemory&) {
             return sys_time_get_system_time(kernel);
