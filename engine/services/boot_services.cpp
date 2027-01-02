@@ -753,6 +753,101 @@ void register_boot_services(Kernel& kernel) {
             return kCellOk;
         });
     kernel.register_guest_service(
+        "cellSysutil:0x887572d5",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellVideoOutGetState(videoOut, deviceIndex,
+            // state): identified by recomputing the documented
+            // NID hash. The 16-byte state record {state,
+            // colorSpace, reserved[6], displayMode
+            // {resolutionId, scanMode, conversion, aspect,
+            // reserved[2], refreshRates u16 big-endian}} and
+            // its values follow the public ps3recomp
+            // cellVideoOut header/implementation (MIT,
+            // reference only): the primary output is enabled
+            // (0) in RGB (1) at 720p (resolution id 2),
+            // progressive (1), 16:9 (2), 59.94 Hz refresh bit
+            // 0x0001; the secondary output is disabled (1).
+            // A null/out-of-range state pointer or an output
+            // other than primary/secondary is CELL_EINVAL.
+            const std::uint64_t video_out = state.gpr[3];
+            const std::uint64_t record = state.gpr[5];
+            if (record == 0 || record > memory.capacity() ||
+                16 > memory.capacity() - record)
+                return kCellEinval;
+            if (video_out > 1)
+                return kCellEinval;
+            for (int i = 0; i < 16; ++i)
+                guest_store(memory, record + i, 0, 1);
+            if (video_out == 1) {
+                guest_store(memory, record, 1, 1);
+                return kCellOk;
+            }
+            guest_store(memory, record + 1, 1, 1);   // RGB
+            guest_store(memory, record + 8, 2, 1);   // 720p
+            guest_store(memory, record + 9, 1, 1);   // progressive
+            guest_store(memory, record + 11, 2, 1);  // 16:9
+            guest_store(memory, record + 14, 0x0001, 2);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellSysutil:0xe558748d",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellVideoOutGetResolution(resolutionId,
+            // resolution): identified by recomputing the
+            // documented NID hash. The record {width u16,
+            // height u16} big-endian and the id table follow
+            // the public ps3recomp cellVideoOut
+            // header/implementation (MIT, reference only).
+            // An unknown id or null/out-of-range pointer is
+            // CELL_EINVAL; no default size is claimed.
+            const std::uint64_t record = state.gpr[4];
+            if (record == 0 || record > memory.capacity() ||
+                4 > memory.capacity() - record)
+                return kCellEinval;
+            std::uint64_t width = 0;
+            std::uint64_t height = 0;
+            switch (state.gpr[3]) {
+            case 1: width = 1920; height = 1080; break;
+            case 2: width = 1280; height = 720; break;
+            case 4: width = 720; height = 480; break;
+            case 5: width = 720; height = 576; break;
+            case 10: width = 1600; height = 1080; break;
+            case 11: width = 1440; height = 1080; break;
+            case 12: width = 1280; height = 1080; break;
+            case 13: width = 960; height = 1080; break;
+            default: return kCellEinval;
+            }
+            guest_store(memory, record, width, 2);
+            guest_store(memory, record + 2, height, 2);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellSysutil:0x0bae8772",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellVideoOutConfigure(videoOut, config, option,
+            // waitForEvent): identified by recomputing the
+            // documented NID hash. The 16-byte config record
+            // {resolutionId, format, aspect, reserved[9],
+            // pitch u32 big-endian} follows the public
+            // ps3recomp cellVideoOut header/implementation
+            // (MIT, reference only): only the primary output
+            // is configurable and the values are recorded in
+            // the kernel; no display hardware is claimed. A
+            // null/out-of-range config or a non-primary
+            // output is CELL_EINVAL.
+            const std::uint64_t config = state.gpr[4];
+            if (state.gpr[3] != 0 || config == 0 ||
+                config > memory.capacity() ||
+                16 > memory.capacity() - config)
+                return kCellEinval;
+            kernel.set_video_out_config(
+                {guest_load(memory, config, 1).value_or(0),
+                 guest_load(memory, config + 1, 1).value_or(0),
+                 guest_load(memory, config + 2, 1).value_or(0),
+                 guest_load(memory, config + 12, 4).value_or(0)});
+            return kCellOk;
+        });
+    kernel.register_guest_service(
         "cellGcmSys:0x15bae46b",
         [&kernel](PpuState& state, GuestMemory& memory) {
             // _cellGcmInitBody(context, cmdSize, ioSize,
@@ -796,6 +891,112 @@ void register_boot_services(Kernel& kernel) {
             kernel.set_gcm_context({*record, io_address, cmd_size,
                                     io_address, io_size});
             return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGcmSys:0x055bd74d",
+        [](PpuState& state, GuestMemory&) {
+            // cellGcmGetTiledPitchSize(size): identified by
+            // recomputing the documented NID hash. Returns by
+            // value the smallest valid tiled pitch >= size
+            // from the public ps3recomp cellGcmSys table
+            // (MIT, reference only); 0 for size 0 or above
+            // the largest pitch, as documented there.
+            static constexpr std::uint64_t kPitches[] = {
+                0x0200, 0x0300, 0x0400, 0x0500, 0x0600, 0x0700,
+                0x0800, 0x0A00, 0x0C00, 0x0D00, 0x0E00, 0x1000,
+                0x1400, 0x1800, 0x1A00, 0x1C00, 0x2000, 0x2800,
+                0x3000, 0x3400, 0x3800, 0x4000, 0x5000, 0x6000,
+                0x6800, 0x7000, 0x8000, 0xA000, 0xC000, 0xD000,
+                0xE000, 0x10000};
+            const std::uint64_t size = state.gpr[3] & 0xFFFFFFFFu;
+            if (size == 0)
+                return 0;
+            for (const std::uint64_t pitch : kPitches) {
+                if (pitch >= size)
+                    return static_cast<int>(pitch);
+            }
+            return 0;
+        });
+    kernel.register_guest_service(
+        "cellGcmSys:0x4ae8d215",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellGcmSetFlipMode(mode): identified by
+            // recomputing the documented NID hash. Void
+            // return; the mode is recorded in the kernel.
+            // No flip/present behaviour is claimed yet.
+            kernel.set_gcm_flip_mode(state.gpr[3]);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGcmSys:0xe315a0b2",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellGcmGetConfiguration(config): identified by
+            // recomputing the documented NID hash. The
+            // record {localAddress, ioAddress, localSize,
+            // ioSize, memoryFrequency, coreFrequency} u32
+            // big-endian and its values (local base
+            // 0xC0000000, local size 0x0F900000, 650/500 MHz)
+            // follow the public ps3recomp cellGcmSys
+            // implementation (MIT, reference only); the IO
+            // span is the one recorded by _cellGcmInitBody.
+            // A null/out-of-range config is CELL_EINVAL.
+            const std::uint64_t config = state.gpr[3];
+            if (config == 0 || config > memory.capacity() ||
+                24 > memory.capacity() - config)
+                return kCellEinval;
+            std::uint64_t io_address = 0;
+            std::uint64_t io_size = 0;
+            if (kernel.gcm_context().has_value()) {
+                io_address = kernel.gcm_context()->io_address;
+                io_size = kernel.gcm_context()->io_size;
+            }
+            guest_store(memory, config, 0xC0000000u, 4);
+            guest_store(memory, config + 4, io_address, 4);
+            guest_store(memory, config + 8, 0x0F900000u, 4);
+            guest_store(memory, config + 12, io_size, 4);
+            guest_store(memory, config + 16, 650000000u, 4);
+            guest_store(memory, config + 20, 500000000u, 4);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGcmSys:0x21ac3697",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellGcmAddressToOffset(address, offset):
+            // identified by recomputing the documented NID
+            // hash. Documented conversions from the public
+            // ps3recomp cellGcmSys implementation (MIT,
+            // reference only): RSX local memory (base
+            // 0xC0000000, size 0x0F900000) converts to
+            // address-base and the IO region recorded by
+            // _cellGcmInitBody to address-ioAddress, written
+            // big-endian through the out-pointer. Anything
+            // else is CELL_EINVAL: no IO mapping/auto-map
+            // model is claimed yet.
+            const std::uint64_t address =
+                state.gpr[3] & 0xFFFFFFFFu;
+            const std::uint64_t offset = state.gpr[4];
+            if (offset == 0 || offset > memory.capacity() ||
+                4 > memory.capacity() - offset)
+                return kCellEinval;
+            if (address >= 0xC0000000u &&
+                address < 0xC0000000u + 0x0F900000u) {
+                guest_store(memory, offset,
+                            address - 0xC0000000u, 4);
+                return kCellOk;
+            }
+            if (kernel.gcm_context().has_value()) {
+                const std::uint64_t io_address =
+                    kernel.gcm_context()->io_address;
+                const std::uint64_t io_size =
+                    kernel.gcm_context()->io_size;
+                if (io_address != 0 && address >= io_address &&
+                    address < io_address + io_size) {
+                    guest_store(memory, offset,
+                                address - io_address, 4);
+                    return kCellOk;
+                }
+            }
+            return kCellEinval;
         });
     kernel.register_guest_service(
         "sysPrxForUser:0x8461e528",

@@ -290,6 +290,28 @@ public:
         return gcm_context_;
     }
 
+    // Video output configuration (cellVideoOutConfigure):
+    // recorded setup state only; no display hardware yet.
+    struct VideoOutConfig {
+        std::uint64_t resolution_id = 0;
+        std::uint64_t format = 0;
+        std::uint64_t aspect = 0;
+        std::uint64_t pitch = 0;
+    };
+    void set_video_out_config(VideoOutConfig config) {
+        video_out_config_ = config;
+    }
+    const std::optional<VideoOutConfig>& video_out_config()
+        const {
+        return video_out_config_;
+    }
+
+    // Flip mode recorded by cellGcmSetFlipMode.
+    void set_gcm_flip_mode(std::uint64_t mode) {
+        gcm_flip_mode_ = mode;
+    }
+    std::uint64_t gcm_flip_mode() const { return gcm_flip_mode_; }
+
     // Debug exception-handler mask recorded by syscall 988.
     void set_exception_handler_mask(std::uint64_t mask) {
         exception_handler_mask_ = mask;
@@ -328,6 +350,8 @@ private:
     std::unordered_map<std::uint32_t, GuestFile> guest_files_;
     std::uint32_t next_guest_fd_ = 3;
     std::optional<GcmContext> gcm_context_;
+    std::optional<VideoOutConfig> video_out_config_;
+    std::uint64_t gcm_flip_mode_ = 0;
 };
 
 } // namespace lbp3

@@ -1189,6 +1189,269 @@ int main() {
     check(static_cast<std::int64_t>(gcm_init.gpr[3]) < 0,
           "_cellGcmInitBody zero cmd refused");
 
+    // cellVideoOutGetState(videoOut, deviceIndex, state):
+    // identified by recomputing the documented NID hash.
+    // The 16-byte state record {state, colorSpace,
+    // reserved[6], displayMode{resolutionId, scanMode,
+    // conversion, aspect, reserved[2], refreshRates u16}}
+    // follows the public ps3recomp cellVideoOut header
+    // (MIT, reference only). The primary output reports
+    // enabled (0), RGB (1), 720p (2), progressive (1),
+    // 16:9 (2), 59.94Hz refresh bit 0x0001; the secondary
+    // reports disabled (1). A null state pointer or an
+    // unknown output is refused.
+    PpuState video_state;
+    const auto* video_state_stub =
+        guest::services::find_service_stub(0x10540);
+    check(video_state_stub != nullptr, "video state stub bound");
+    for (int i = 0; i < 16; ++i)
+        guest_store(memory, 0x28E00 + i, 0xFF, 1);
+    video_state.gpr[3] = 0;  // primary
+    video_state.gpr[4] = 0;  // device index
+    video_state.gpr[5] = 0x28E00;
+    video_state.lr = 0x5000;
+    if (video_state_stub)
+        video_state_stub->call(kernel, video_state, memory);
+    check(static_cast<std::int64_t>(video_state.gpr[3]) == 0,
+          "cellVideoOutGetState primary ok");
+    check(guest_load(memory, 0x28E00, 1).value_or(99) == 0,
+          "cellVideoOutGetState enabled");
+    check(guest_load(memory, 0x28E01, 1).value_or(99) == 1,
+          "cellVideoOutGetState rgb");
+    check(guest_load(memory, 0x28E08, 1).value_or(99) == 2,
+          "cellVideoOutGetState 720p");
+    check(guest_load(memory, 0x28E09, 1).value_or(99) == 1,
+          "cellVideoOutGetState progressive");
+    check(guest_load(memory, 0x28E0B, 1).value_or(99) == 2,
+          "cellVideoOutGetState 16:9");
+    check(guest_load(memory, 0x28E0E, 2).value_or(99) == 0x0001,
+          "cellVideoOutGetState refresh 59.94");
+    check(guest_load(memory, 0x28E02, 1).value_or(99) == 0 &&
+              guest_load(memory, 0x28E0A, 1).value_or(99) == 0,
+          "cellVideoOutGetState reserved zeroed");
+    video_state.gpr[3] = 1;  // secondary
+    if (video_state_stub)
+        video_state_stub->call(kernel, video_state, memory);
+    check(static_cast<std::int64_t>(video_state.gpr[3]) == 0 &&
+              guest_load(memory, 0x28E00, 1).value_or(99) == 1,
+          "cellVideoOutGetState secondary disabled");
+    video_state.gpr[3] = 0;
+    video_state.gpr[5] = 0;
+    if (video_state_stub)
+        video_state_stub->call(kernel, video_state, memory);
+    check(static_cast<std::int64_t>(video_state.gpr[3]) < 0,
+          "cellVideoOutGetState null refused");
+    video_state.gpr[3] = 7;
+    video_state.gpr[5] = 0x28E00;
+    if (video_state_stub)
+        video_state_stub->call(kernel, video_state, memory);
+    check(static_cast<std::int64_t>(video_state.gpr[3]) < 0,
+          "cellVideoOutGetState bad output refused");
+
+    // cellVideoOutGetResolution(resolutionId, resolution):
+    // identified by recomputing the documented NID hash.
+    // The record {width u16, height u16} big-endian and the
+    // id table (1=1920x1080, 2=1280x720, 4=720x480,
+    // 5=720x576, 10=1600x1080, 11=1440x1080, 12=1280x1080,
+    // 13=960x1080) follow the public ps3recomp
+    // cellVideoOut header/implementation (MIT, reference
+    // only). An unknown id or null pointer is refused.
+    PpuState video_res;
+    const auto* video_res_stub =
+        guest::services::find_service_stub(0x10560);
+    check(video_res_stub != nullptr, "video res stub bound");
+    video_res.gpr[3] = 2;  // 720p
+    video_res.gpr[4] = 0x28F00;
+    video_res.lr = 0x5000;
+    if (video_res_stub)
+        video_res_stub->call(kernel, video_res, memory);
+    check(static_cast<std::int64_t>(video_res.gpr[3]) == 0,
+          "cellVideoOutGetResolution 720 ok");
+    check(guest_load(memory, 0x28F00, 2).value_or(0) == 1280 &&
+              guest_load(memory, 0x28F02, 2).value_or(0) == 720,
+          "cellVideoOutGetResolution 720 size");
+    video_res.gpr[3] = 1;  // 1080
+    if (video_res_stub)
+        video_res_stub->call(kernel, video_res, memory);
+    check(guest_load(memory, 0x28F00, 2).value_or(0) == 1920 &&
+              guest_load(memory, 0x28F02, 2).value_or(0) == 1080,
+          "cellVideoOutGetResolution 1080 size");
+    video_res.gpr[3] = 99;
+    if (video_res_stub)
+        video_res_stub->call(kernel, video_res, memory);
+    check(static_cast<std::int64_t>(video_res.gpr[3]) < 0,
+          "cellVideoOutGetResolution bad id refused");
+    video_res.gpr[3] = 2;
+    video_res.gpr[4] = 0;
+    if (video_res_stub)
+        video_res_stub->call(kernel, video_res, memory);
+    check(static_cast<std::int64_t>(video_res.gpr[3]) < 0,
+          "cellVideoOutGetResolution null refused");
+
+    // cellGcmGetTiledPitchSize(size): identified by
+    // recomputing the documented NID hash. Returns by value
+    // the smallest valid tiled pitch >= size from the
+    // public ps3recomp cellGcmSys table (MIT, reference
+    // only); 0 for size 0 or above the largest pitch.
+    PpuState tiled_pitch;
+    const auto* tiled_pitch_stub =
+        guest::services::find_service_stub(0x10580);
+    check(tiled_pitch_stub != nullptr, "tiled pitch stub bound");
+    tiled_pitch.gpr[3] = 0x1400;
+    tiled_pitch.lr = 0x5000;
+    if (tiled_pitch_stub)
+        tiled_pitch_stub->call(kernel, tiled_pitch, memory);
+    check(tiled_pitch.gpr[3] == 0x1400,
+          "cellGcmGetTiledPitchSize exact");
+    tiled_pitch.gpr[3] = 0x1401;
+    if (tiled_pitch_stub)
+        tiled_pitch_stub->call(kernel, tiled_pitch, memory);
+    check(tiled_pitch.gpr[3] == 0x1800,
+          "cellGcmGetTiledPitchSize rounds up");
+    tiled_pitch.gpr[3] = 0;
+    if (tiled_pitch_stub)
+        tiled_pitch_stub->call(kernel, tiled_pitch, memory);
+    check(tiled_pitch.gpr[3] == 0,
+          "cellGcmGetTiledPitchSize zero");
+    tiled_pitch.gpr[3] = 0x10001;
+    if (tiled_pitch_stub)
+        tiled_pitch_stub->call(kernel, tiled_pitch, memory);
+    check(tiled_pitch.gpr[3] == 0,
+          "cellGcmGetTiledPitchSize over max");
+
+    // cellVideoOutConfigure(videoOut, config, option,
+    // waitForEvent): identified by recomputing the
+    // documented NID hash. The 16-byte config record
+    // {resolutionId, format, aspect, reserved[9], pitch
+    // u32 big-endian} follows the public ps3recomp
+    // cellVideoOut header/implementation (MIT, reference
+    // only): only the primary output is configurable, the
+    // values are recorded in the kernel, and no display
+    // hardware is claimed. A null config or a non-primary
+    // output is refused.
+    PpuState video_cfg;
+    const auto* video_cfg_stub =
+        guest::services::find_service_stub(0x105A0);
+    check(video_cfg_stub != nullptr, "video cfg stub bound");
+    for (int i = 0; i < 16; ++i)
+        guest_store(memory, 0x29000 + i, 0, 1);
+    guest_store(memory, 0x29000, 2, 1);      // 720p
+    guest_store(memory, 0x29001, 1, 1);      // X8R8G8B8
+    guest_store(memory, 0x29002, 2, 1);      // 16:9
+    guest_store(memory, 0x2900C, 0x1400, 4); // pitch
+    video_cfg.gpr[3] = 0;  // primary
+    video_cfg.gpr[4] = 0x29000;
+    video_cfg.gpr[5] = 0;
+    video_cfg.gpr[6] = 0;
+    video_cfg.lr = 0x5000;
+    if (video_cfg_stub)
+        video_cfg_stub->call(kernel, video_cfg, memory);
+    check(static_cast<std::int64_t>(video_cfg.gpr[3]) == 0,
+          "cellVideoOutConfigure primary ok");
+    check(kernel.video_out_config().has_value() &&
+              kernel.video_out_config()->resolution_id == 2 &&
+              kernel.video_out_config()->format == 1 &&
+              kernel.video_out_config()->aspect == 2 &&
+              kernel.video_out_config()->pitch == 0x1400,
+          "cellVideoOutConfigure recorded");
+    video_cfg.gpr[3] = 1;  // secondary
+    if (video_cfg_stub)
+        video_cfg_stub->call(kernel, video_cfg, memory);
+    check(static_cast<std::int64_t>(video_cfg.gpr[3]) < 0,
+          "cellVideoOutConfigure secondary refused");
+    video_cfg.gpr[3] = 0;
+    video_cfg.gpr[4] = 0;
+    if (video_cfg_stub)
+        video_cfg_stub->call(kernel, video_cfg, memory);
+    check(static_cast<std::int64_t>(video_cfg.gpr[3]) < 0,
+          "cellVideoOutConfigure null refused");
+
+    // cellGcmSetFlipMode(mode) and
+    // cellGcmGetConfiguration(config): identified by
+    // recomputing the documented NID hashes. Flip mode is
+    // recorded in the kernel (void return). The config
+    // record {localAddress, ioAddress, localSize, ioSize,
+    // memoryFrequency, coreFrequency} u32 big-endian and
+    // its values (local base 0xC0000000, local size
+    // 0x0F900000, 650/500 MHz; io span from _cellGcmInitBody)
+    // follow the public ps3recomp cellGcmSys
+    // implementation (MIT, reference only). A null config
+    // pointer is refused.
+    PpuState flip_mode;
+    const auto* flip_mode_stub =
+        guest::services::find_service_stub(0x105C0);
+    check(flip_mode_stub != nullptr, "flip mode stub bound");
+    flip_mode.gpr[3] = 1;
+    flip_mode.lr = 0x5000;
+    if (flip_mode_stub)
+        flip_mode_stub->call(kernel, flip_mode, memory);
+    check(kernel.gcm_flip_mode() == 1,
+          "cellGcmSetFlipMode recorded");
+    PpuState gcm_cfg;
+    const auto* gcm_cfg_stub =
+        guest::services::find_service_stub(0x105E0);
+    check(gcm_cfg_stub != nullptr, "gcm cfg stub bound");
+    gcm_cfg.gpr[3] = 0x29100;
+    gcm_cfg.lr = 0x5000;
+    if (gcm_cfg_stub) gcm_cfg_stub->call(kernel, gcm_cfg, memory);
+    check(static_cast<std::int64_t>(gcm_cfg.gpr[3]) == 0,
+          "cellGcmGetConfiguration ok");
+    check(guest_load(memory, 0x29100, 4).value_or(0) ==
+                  0xC0000000u &&
+              guest_load(memory, 0x29104, 4).value_or(0) ==
+                  0x30000 &&
+              guest_load(memory, 0x29108, 4).value_or(0) ==
+                  0x0F900000u &&
+              guest_load(memory, 0x2910C, 4).value_or(0) ==
+                  0x100000 &&
+              guest_load(memory, 0x29110, 4).value_or(0) ==
+                  650000000u &&
+              guest_load(memory, 0x29114, 4).value_or(0) ==
+                  500000000u,
+          "cellGcmGetConfiguration values");
+    gcm_cfg.gpr[3] = 0;
+    if (gcm_cfg_stub) gcm_cfg_stub->call(kernel, gcm_cfg, memory);
+    check(static_cast<std::int64_t>(gcm_cfg.gpr[3]) < 0,
+          "cellGcmGetConfiguration null refused");
+
+    // cellGcmAddressToOffset(address, offset): identified
+    // by recomputing the documented NID hash. Documented
+    // conversions from the public ps3recomp cellGcmSys
+    // implementation (MIT, reference only): an address in
+    // RSX local memory (base 0xC0000000, size 0x0F900000)
+    // converts to address-base, and an address in the IO
+    // region recorded by _cellGcmInitBody converts to
+    // address-ioAddress, written big-endian through the
+    // out-pointer. Anything else (no mapping model yet)
+    // or a null out-pointer is refused, not auto-mapped.
+    PpuState addr_off;
+    const auto* addr_off_stub =
+        guest::services::find_service_stub(0x10600);
+    check(addr_off_stub != nullptr, "addr off stub bound");
+    addr_off.gpr[3] = 0xC0001000u;
+    addr_off.gpr[4] = 0x29200;
+    addr_off.lr = 0x5000;
+    if (addr_off_stub) addr_off_stub->call(kernel, addr_off, memory);
+    check(static_cast<std::int64_t>(addr_off.gpr[3]) == 0 &&
+              guest_load(memory, 0x29200, 4).value_or(99) ==
+                  0x1000,
+          "cellGcmAddressToOffset local");
+    addr_off.gpr[3] = 0x31000;  // inside test IO region
+    if (addr_off_stub) addr_off_stub->call(kernel, addr_off, memory);
+    check(static_cast<std::int64_t>(addr_off.gpr[3]) == 0 &&
+              guest_load(memory, 0x29200, 4).value_or(99) ==
+                  0x1000,
+          "cellGcmAddressToOffset io");
+    addr_off.gpr[3] = 0x500000;
+    if (addr_off_stub) addr_off_stub->call(kernel, addr_off, memory);
+    check(static_cast<std::int64_t>(addr_off.gpr[3]) < 0,
+          "cellGcmAddressToOffset unmapped refused");
+    addr_off.gpr[3] = 0xC0001000u;
+    addr_off.gpr[4] = 0;
+    if (addr_off_stub) addr_off_stub->call(kernel, addr_off, memory);
+    check(static_cast<std::int64_t>(addr_off.gpr[3]) < 0,
+          "cellGcmAddressToOffset null refused");
+
     PpuState unknown;
     unknown.gpr[11] = 4242;
     guest::services::handle_syscall(kernel, unknown, memory);
@@ -1215,9 +1478,9 @@ class BootServicesTest(unittest.TestCase):
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "cellSysutil",
-            "num_func": 4,
-            "func_nids": [0x9D98AFA0, 0x189A74DA, 0x1E7BFF94, 0x40E895D3],
-            "func_entries": [0x101C0, 0x101E0, 0x104A0, 0x10500],
+            "num_func": 7,
+            "func_nids": [0x9D98AFA0, 0x189A74DA, 0x1E7BFF94, 0x40E895D3, 0x887572D5, 0xE558748D, 0x0BAE8772],
+            "func_entries": [0x101C0, 0x101E0, 0x104A0, 0x10500, 0x10540, 0x10560, 0x105A0],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
@@ -1264,9 +1527,9 @@ class BootServicesTest(unittest.TestCase):
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "cellGcmSys",
-            "num_func": 1,
-            "func_nids": [0x15BAE46B],
-            "func_entries": [0x10520],
+            "num_func": 5,
+            "func_nids": [0x15BAE46B, 0x055BD74D, 0x4AE8D215, 0xE315A0B2, 0x21AC3697],
+            "func_entries": [0x10520, 0x10580, 0x105C0, 0x105E0, 0x10600],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
