@@ -8,6 +8,15 @@ segment's load base plus r_offset, and the applied value is the symbol
 segment's load base plus r_addend. Patch formulas are the documented
 PowerPC64 ELF ones for the supported types.
 
+The PT_PROC_PARAM segment, when present, is parsed for the
+fields the loader hands to the guest CRT at entry: the documented
+sys_process_param layout is size, magic, version, sdk_version,
+primary_prio, primary_stacksize, malloc_pagesize, ppc_seg and
+crash_dump_param_addr (nine big-endian u32 words). The CRT stores
+the malloc page size the loader passes in r12 and sizes its heap
+segments from it, so a zero or non-power-of-two value is a named
+error here rather than a heap that silently never initialises.
+
 Atomic: every segment and relocation is validated before anything is
 written, and any error returns no image at all rather than a partial
 one. Unknown or unsupported relocation types, targets outside the
@@ -24,6 +33,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import analyze_elf
 
 PT_LOAD = 1
+PT_PROC_PARAM = 0x60000001
+PROC_PARAM_MAGIC = 0x13BCC5F6
+PROC_PARAM_SIZE = 36
 
 # type id -> (field size, alignment)
 _FIELD = {
@@ -75,7 +87,8 @@ def _patch_bytes(reloc, image, image_offset, patch_addr, value, errors):
 def load_image(data, capacity, base=None):
     """Return a result dict; image is bytes on success, None on error."""
     result = {"image": None, "base": base, "entry": None,
-              "segments": [], "applied": 0, "errors": []}
+              "segments": [], "applied": 0, "errors": [],
+              "malloc_pagesize": None, "primary_stacksize": None}
     errors = result["errors"]
     if not isinstance(capacity, int) or capacity <= 0:
         errors.append(f"capacity {capacity!r} is not a positive size")
@@ -83,6 +96,39 @@ def load_image(data, capacity, base=None):
     report = analyze_elf.analyze(data)
     if report["errors"]:
         errors.extend(report["errors"])
+        return result
+
+    for segment in report["program_headers"]:
+        if segment["type_id"] != PT_PROC_PARAM:
+            continue
+        if segment["filesz"] < PROC_PARAM_SIZE:
+            errors.append(
+                f"PT_PROC_PARAM segment {segment['index']} file size "
+                f"{segment['filesz']} below {PROC_PARAM_SIZE}")
+            continue
+        fields = struct.unpack_from(
+            ">IIIIIIIII", data, segment["offset"])
+        size, magic = fields[0], fields[1]
+        if magic != PROC_PARAM_MAGIC:
+            errors.append(
+                f"PT_PROC_PARAM segment {segment['index']} magic "
+                f"{magic:#x} is not {PROC_PARAM_MAGIC:#x}")
+            continue
+        if size < PROC_PARAM_SIZE:
+            errors.append(
+                f"PT_PROC_PARAM segment {segment['index']} size "
+                f"{size} below {PROC_PARAM_SIZE}")
+            continue
+        malloc_pagesize = fields[6]
+        if malloc_pagesize == 0 or \
+                malloc_pagesize & (malloc_pagesize - 1):
+            errors.append(
+                f"PT_PROC_PARAM malloc_pagesize "
+                f"{malloc_pagesize:#x} is not a power of two")
+            continue
+        result["malloc_pagesize"] = malloc_pagesize
+        result["primary_stacksize"] = fields[5]
+    if errors:
         return result
 
     loads = [s for s in report["program_headers"]

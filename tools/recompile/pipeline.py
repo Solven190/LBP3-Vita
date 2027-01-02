@@ -106,6 +106,7 @@ def run_pipeline(data, capacity, base=None, soft_callee_limit=None,
     """Return a result dict; source is C++ text only on success."""
     result = {"stage": "load", "errors": [], "base": base,
               "entry": None, "toc": None, "entry_descriptor": False,
+              "malloc_pagesize": None, "primary_stacksize": None,
               "applied": 0, "image": None,
               "functions": [], "chunks": [], "source": None,
               "data_seeds": 0, "refused_data_seeds": [],
@@ -167,6 +168,8 @@ def run_pipeline(data, capacity, base=None, soft_callee_limit=None,
         result["entry"] = code
         result["toc"] = toc
         result["entry_descriptor"] = True
+    result["malloc_pagesize"] = loaded["malloc_pagesize"]
+    result["primary_stacksize"] = loaded["primary_stacksize"]
     result["applied"] = loaded["applied"]
     result["image"] = loaded["image"]
 
@@ -218,7 +221,8 @@ def run_pipeline(data, capacity, base=None, soft_callee_limit=None,
                               for b in result["imports"]],
             data_seeds=data_seeds,
             soft_callee_limit=soft_callee_limit,
-            profile_seeds=profile_seeds)
+            profile_seeds=profile_seeds,
+            toc=result["toc"])
     except DiscoveryError as error:
         result["errors"] = [str(error)]
         return result

@@ -293,8 +293,102 @@ def _jump_table_at(words, base, end, site):
                      default=bc_ins.ops["li"])
 
 
+def _offset_jump_table_at(words, base, end, site, toc):
+    """Match the offset jump-table pattern at a cmpli, or None.
+
+    The bounds check branches when not greater-than to a dispatch
+    block; fallthrough is the default. The dispatch block is seven
+    contiguous instructions: lwz loading the table base from a
+    TOC slot (so the TOC must be known), rldic scaling the index
+    by 4 (sh=2, mb=60), lwzx loading a signed offset, extsw,
+    add of offset and table base, mtctr, bcctr. Entries are
+    signed offsets from the table base. A partial shape returns
+    None; a full shape with a bad table or entry is a named
+    error, because the evidence says a table exists there.
+    """
+    if toc is None:
+        return None
+    start = (site - base) // 4
+    if start + 2 > len(words):
+        return None
+    try:
+        cmp_ins = decode(words[start], site)
+        bc_ins = decode(words[start + 1], site + 4)
+    except UnknownInstruction:
+        return None
+    if cmp_ins.mnemonic != "cmpli" or cmp_ins.ops.get("l"):
+        return None
+    if bc_ins.mnemonic != "bc" or bc_ins.ops["bo"] != 4 or \
+            bc_ins.ops["lk"] or \
+            bc_ins.ops["bi"] != cmp_ins.ops["bf"] * 4 + 1:
+        return None
+    index = cmp_ins.ops["ra"]
+    count = cmp_ins.ops["ui"] + 1
+    dispatch = bc_ins.ops["li"]
+    dstart = (dispatch - base) // 4
+    if dispatch % 4 or dstart < 0 or dstart + 7 > len(words):
+        return None
+    try:
+        seq = [decode(words[dstart + i], dispatch + 4 * i)
+               for i in range(7)]
+    except UnknownInstruction:
+        return None
+    names = [ins.mnemonic for ins in seq]
+    if names != ["lwz", "rldic", "lwzx", "extsw", "add",
+                 "mtctr", "bcctr"]:
+        return None
+    lwz, scale, lwzx, extsw, add, mtctr, bcctr = seq
+    table_reg = lwz.ops["rt"]
+    if lwz.ops["ra"] != 2:
+        return None
+    slot = toc + lwz.ops["d"]
+    if slot % 4 or not base <= slot < end:
+        return None
+    offset_reg = scale.ops["rt"]
+    if scale.ops["ra"] != index or \
+            (scale.ops["sh"], scale.ops["mb"]) != (2, 60):
+        return None
+    target_reg = lwzx.ops["rt"]
+    if {lwzx.ops["ra"], lwzx.ops["rb"]} != {offset_reg, table_reg}:
+        return None
+    if extsw.ops["rt"] != target_reg or \
+            extsw.ops["ra"] != target_reg:
+        return None
+    if add.ops["rt"] != target_reg or \
+            {add.ops["ra"], add.ops["rb"]} != \
+            {target_reg, table_reg}:
+        return None
+    if mtctr.ops["rt"] != target_reg:
+        return None
+    if bcctr.ops["bo"] != 20 or bcctr.ops["bi"] or bcctr.ops["lk"]:
+        return None
+    if len({index, table_reg, offset_reg, target_reg}) != 4:
+        return None
+
+    table = words[(slot - base) // 4]
+    if table % 4:
+        raise DiscoveryError(
+            site, f"jump table at 0x{table:08x} is not 4-aligned")
+    if not base <= table or table + 4 * count > end:
+        raise DiscoveryError(
+            site,
+            f"jump table [0x{table:08x}, 0x{table + 4 * count:08x}) "
+            f"is outside the image [0x{base:08x}, 0x{end:08x})")
+    targets = []
+    for i in range(count):
+        entry = table + 4 * i
+        raw = words[(entry - base) // 4]
+        offset = raw - (1 << 32) if raw >> 31 else raw
+        target = table + offset
+        _validate_target(entry, target, base, end,
+                         f"jump table entry {i}")
+        targets.append(target)
+    return JumpTable(site=site, table=table, count=count,
+                     targets=tuple(targets), default=site + 8)
+
+
 def _walk_function(words, base, end, seed, seeds, external,
-                   call_targets, branch_sources):
+                   call_targets, branch_sources, toc=None):
     """Walk one seed's reachable extent; DiscoveryError if blocked."""
     reachable, labels, resumes, indirect, tails = \
         set(), set(), set(), set(), set()
@@ -316,7 +410,8 @@ def _walk_function(words, base, end, seed, seeds, external,
         reachable.add(address)
         m = instr.mnemonic
         if m == "cmpli":
-            table = _jump_table_at(words, base, end, address)
+            table = _jump_table_at(words, base, end, address) or \
+                _offset_jump_table_at(words, base, end, address, toc)
             if table is not None:
                 jump_tables[address] = table
                 for target in table.targets:
@@ -401,7 +496,7 @@ def _walk_function(words, base, end, seed, seeds, external,
 
 
 def _discover_once(words, base, end, seeds, external=frozenset(),
-                   soft=frozenset()):
+                   soft=frozenset(), toc=None):
     """One pass over the current seeds.
 
     Returns (functions, call_targets, branch_sources, failures):
@@ -419,7 +514,7 @@ def _discover_once(words, base, end, seeds, external=frozenset(),
         try:
             functions.append(_walk_function(
                 words, base, end, seed, seeds, external,
-                call_targets, branch_sources))
+                call_targets, branch_sources, toc=toc))
         except DiscoveryError as error:
             if seed not in soft:
                 raise
@@ -429,7 +524,8 @@ def _discover_once(words, base, end, seeds, external=frozenset(),
 
 def discover_functions(words, base, entry_points,
                        external_entries=(), data_seeds=None,
-                       soft_callee_limit=None, profile_seeds=()):
+                       soft_callee_limit=None, profile_seeds=(),
+                       toc=None):
     """Discover functions from entry, descriptor and call evidence.
 
     profile_seeds are addresses observed reached in a prior
@@ -451,7 +547,10 @@ def discover_functions(words, base, entry_points,
     image itself: each aligned address is seeded soft at most
     once and a refused address is never seeded soft again, so
     the closure terminates even on call cycles. A negative
-    limit is a named error, never a silent zero.
+    limit is a named error, never a silent zero. toc, when
+    known, lets the offset jump-table pattern resolve its table
+    base from the TOC slot it loads; without it that pattern is
+    not guessed.
     """
     if soft_callee_limit is not None and soft_callee_limit < 0:
         raise DiscoveryError(
@@ -537,7 +636,8 @@ def discover_functions(words, base, entry_points,
             words, base, entry_points,
             external_entries=external_entries,
             data_seeds=data_seeds,
-            soft_callee_limit=soft_callee_limit).soft_callee_seeds)
+            soft_callee_limit=soft_callee_limit,
+            toc=toc).soft_callee_seeds)
         for address in sorted(baseline_soft):
             if address in seeds or address in refused:
                 continue
@@ -554,7 +654,7 @@ def discover_functions(words, base, entry_points,
         combined = {**soft, **seeds}
         functions, call_targets, branch_sources, failures = \
             _discover_once(words, base, end, combined, external,
-                           soft=frozenset(soft))
+                           soft=frozenset(soft), toc=toc)
         for func in functions:
             overlap = sorted(func.reachable & external)
             if overlap and func.seed in soft:

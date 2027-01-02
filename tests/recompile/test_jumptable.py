@@ -1,7 +1,10 @@
 """Synthetic jump-table discovery tests.
 
-The documented pattern is a bounds check, a constant table base, a
-scaled index, a table load and an indirect branch through CTR.
+The documented patterns are a bounds check, a constant table base, a
+scaled index, a table load and an indirect branch through CTR; and
+the offset-table form: bounds check branching to a dispatch block
+that loads the table base from the TOC, scales the index with
+rldic, loads a signed offset, sign-extends and adds the base.
 Generated C++ is compiled with -Werror and compared against the
 reference interpreter in test_dispatch. No game data.
 """
@@ -60,6 +63,66 @@ def switch_words(index):
     ]
 
 
+def cmpli_bf(bf, ra, imm):
+    return (10 << 26) | (bf << 23) | (ra << 16) | (imm & 0xFFFF)
+
+
+def rldic(rt, ra, sh, mb):
+    return ((30 << 26) | (ra << 21) | (rt << 16) |
+            ((sh & 31) << 11) | ((mb & 31) << 6) |
+            ((mb >> 5) << 7) | (2 << 2) | ((sh >> 5) << 1))
+
+
+# Offset-table layout (index: instruction), TOC slot at word 30
+# holds TABLE; entries are signed offsets from TABLE:
+#  0 mflr r6            13 case0: r3 = 10
+#  1 r4 = index         14 b done
+#  2 cmpli cr7, r4, 2   15 case1: r3 = 20
+#  3 bc not-gt dispatch 16 b done
+#  4 default: r3 = 99   17 case2: r3 = 30
+#  5 b done             18 b done
+#  6 dispatch: lwz r11, toc_slot(r2)
+#  7 r9 = rldic r4, 2, 60   19 done: mtlr r6
+#  8 r0 = lwzx r9, r11      20 blr
+#  9 extsw r0, r0           21..23 table offsets
+# 10 add r0, r0, r11
+# 11 mtctr r0
+# 12 bctr
+OFFSET_CASES = (BASE + 52, BASE + 60, BASE + 68)
+OFFSET_TABLE = BASE + 84
+OFFSET_TOC = BASE + 120
+
+
+def offset_switch_words(index):
+    return [
+        mflr(6),
+        d(14, 4, 0, index),
+        cmpli_bf(7, 4, 2),
+        bc(4, 29, 12),             # bc not-gt -> dispatch (word 6)
+        d(14, 3, 0, 99),           # default
+        b_insn(56),                # b done (word 19)
+        d(32, 11, 2, 0),          # lwz r11, 0(r2) TOC slot
+        rldic(9, 4, 2, 60),
+        x(23, 0, 9, 11),           # lwzx r0, r9, r11
+        x(986, 0, 0, 0),           # extsw r0, r0
+        x(266, 0, 0, 11),          # add r0, r0, r11
+        mtctr(0),
+        bcctr(),
+        d(14, 3, 0, 10),           # case0
+        b_insn(24),                # b done
+        d(14, 3, 0, 20),           # case1
+        b_insn(16),
+        d(14, 3, 0, 30),           # case2
+        b_insn(8),
+        mtlr(6),                   # done
+        BLR,
+        *[(case - OFFSET_TABLE) & 0xFFFFFFFF
+          for case in OFFSET_CASES],
+        0, 0, 0, 0, 0, 0,
+        OFFSET_TABLE,              # TOC slot (word 30)
+    ]
+
+
 class JumpTableTests(unittest.TestCase):
     def compare(self, words):
         want_gpr, want_pc, want_lr, want_ctr = reference(
@@ -86,6 +149,24 @@ class JumpTableTests(unittest.TestCase):
             self.assertIn(case, func.labels)
             self.assertIn(case, program.chunks)
         self.assertIn(DEFAULT, program.chunks)
+
+    def test_offset_table_targets_discovered_with_toc(self):
+        program = discover_functions(
+            offset_switch_words(0), BASE, [BASE], toc=OFFSET_TOC)
+        func = program.functions[0]
+        self.assertEqual(len(func.jump_tables), 1)
+        table = func.jump_tables[0]
+        self.assertEqual(table.table, OFFSET_TABLE)
+        self.assertEqual(table.count, 3)
+        self.assertEqual(table.targets, OFFSET_CASES)
+        self.assertEqual(table.default, BASE + 16)
+        for case in OFFSET_CASES:
+            self.assertIn(case, program.chunks)
+
+    def test_offset_table_without_toc_is_not_guessed(self):
+        program = discover_functions(
+            offset_switch_words(0), BASE, [BASE])
+        self.assertEqual(program.functions[0].jump_tables, ())
 
     def test_each_case_and_out_of_bounds_index(self):
         for index, want in ((0, 10), (1, 20), (2, 30), (3, 99),

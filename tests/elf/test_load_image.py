@@ -13,14 +13,16 @@ BASE = 0x10008000
 SPAN = 0x1080
 
 
-def build(relocations, seg1_vaddr=0x1000, seg0_memsz=0x180):
+def build(relocations, seg1_vaddr=0x1000, seg0_memsz=0x180,
+          proc_param=True, proc_magic=0x13BCC5F6,
+          malloc_pagesize=0x100000):
     data = bytearray(0x3000)
     data[0:4] = b"\x7fELF"
     data[4] = 2
     data[5] = 2
     data[6] = 1
     struct.pack_into(">HHIQQQIHHHHHH", data, 16,
-                     2, 21, 1, 0x40, 64, 0, 0, 64, 56, 3, 64, 0, 0)
+                     2, 21, 1, 0x40, 64, 0, 0, 64, 56, 4, 64, 0, 0)
     # Segment 0: file bytes plus a zero-filled tail.
     struct.pack_into(">IIQQQQQQ", data, 64,
                      1, 5, 0x1000, 0, 0, 0x100, seg0_memsz, 0x1000)
@@ -32,6 +34,15 @@ def build(relocations, seg1_vaddr=0x1000, seg0_memsz=0x180):
     struct.pack_into(">IIQQQQQQ", data, 64 + 112,
                      0x700000A4, 4, 0x2800, 0x2800, 0x2800,
                      len(relocations) * 24, len(relocations) * 24, 8)
+    # PT_PROC_PARAM: size, magic, version, sdk_version,
+    # primary_prio, primary_stacksize, malloc_pagesize, ppc_seg,
+    # crash_dump_param_addr; segment holds one extra zero word.
+    struct.pack_into(">IIQQQQQQ", data, 64 + 168,
+                     0x60000001 if proc_param else 0,
+                     0, 0x2900, 0x2900, 0x2900, 40, 40, 8)
+    struct.pack_into(">IIIIIIIII", data, 0x2900,
+                     36, proc_magic, 0x330000, 0x460001, 800,
+                     0x40000, malloc_pagesize, 0, 0x10238)
     for i in range(0x100):
         data[0x1000 + i] = i & 0xFF
     for i in range(0x80):
@@ -86,6 +97,35 @@ class LoadImageTests(unittest.TestCase):
         self.assertEqual(result["image"], bytes(expected))
         # Zero-filled tail stays zero apart from the patched pointer.
         self.assertEqual(result["image"][0x100:0x120], bytes(0x20))
+
+    def test_proc_param_malloc_pagesize_read(self):
+        result = load_image.load_image(
+            build([]), capacity=0x2000, base=BASE)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["malloc_pagesize"], 0x100000)
+        self.assertEqual(result["primary_stacksize"], 0x40000)
+
+    def test_proc_param_absent_is_none_not_error(self):
+        result = load_image.load_image(
+            build([], proc_param=False), capacity=0x2000, base=BASE)
+        self.assertEqual(result["errors"], [])
+        self.assertIsNone(result["malloc_pagesize"])
+
+    def test_proc_param_bad_magic_named(self):
+        result = load_image.load_image(
+            build([], proc_magic=0x12345678),
+            capacity=0x2000, base=BASE)
+        self.assertIsNone(result["image"])
+        self.assertTrue(any("PT_PROC_PARAM" in e and "magic" in e
+                            for e in result["errors"]))
+
+    def test_proc_param_bad_pagesize_named(self):
+        result = load_image.load_image(
+            build([], malloc_pagesize=0x12345),
+            capacity=0x2000, base=BASE)
+        self.assertIsNone(result["image"])
+        self.assertTrue(any("malloc_pagesize" in e
+                            for e in result["errors"]))
 
     def test_unknown_type_named_and_no_partial_image(self):
         relocations = valid_relocations() + [(0x60, 999, 0, 1, 0)]
