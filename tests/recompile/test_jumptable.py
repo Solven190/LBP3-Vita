@@ -123,6 +123,57 @@ def offset_switch_words(index):
     ]
 
 
+def rldicr(rt, ra, sh, mb):
+    return ((30 << 26) | (ra << 21) | (rt << 16) |
+            ((sh & 31) << 11) | ((mb & 63) << 5) |
+            (1 << 2) | ((sh >> 5) << 1))
+
+
+def rldicl(rt, ra, sh, mb):
+    return ((30 << 26) | (ra << 21) | (rt << 16) |
+            ((sh & 31) << 11) | ((mb & 63) << 5) |
+            ((sh >> 5) << 1))
+
+
+# Offset-table variant seen in real code: bounds check branches
+# greater-than to the default, fallthrough copies the index with
+# rldicl, loads the table base from the TOC, scales with rldicr
+# sh=2 mb=59, then lwzx/extsw/add/mtctr/bcctr as above.
+RLDICR_CASES = (BASE + 48, BASE + 56, BASE + 64)
+RLDICR_DEFAULT = BASE + 72
+RLDICR_TABLE = BASE + 84
+
+
+def rldicr_switch_words(index):
+    return [
+        mflr(6),
+        d(14, 4, 0, index),
+        cmpli_bf(7, 4, 2),
+        bc(12, 29, 60),            # bc gt -> default (word 18)
+        rldicl(31, 4, 0, 1),       # index copy, top bit clear
+        d(32, 11, 2, 0),           # lwz r11, 0(r2) TOC slot
+        rldicr(9, 31, 2, 59),
+        x(23, 0, 9, 11),           # lwzx r0, r9, r11
+        x(986, 0, 0, 0),           # extsw r0, r0
+        x(266, 0, 0, 11),          # add r0, r0, r11
+        mtctr(0),
+        bcctr(),
+        d(14, 3, 0, 10),           # case0
+        b_insn(24),                # b done
+        d(14, 3, 0, 20),           # case1
+        b_insn(16),
+        d(14, 3, 0, 30),           # case2
+        b_insn(8),
+        d(14, 3, 0, 99),           # default
+        mtlr(6),                   # done
+        BLR,
+        *[(case - RLDICR_TABLE) & 0xFFFFFFFF
+          for case in RLDICR_CASES],
+        0, 0, 0, 0, 0, 0,
+        RLDICR_TABLE,              # TOC slot (word 30)
+    ]
+
+
 class JumpTableTests(unittest.TestCase):
     def compare(self, words):
         want_gpr, want_pc, want_lr, want_ctr = reference(
@@ -161,6 +212,19 @@ class JumpTableTests(unittest.TestCase):
         self.assertEqual(table.targets, OFFSET_CASES)
         self.assertEqual(table.default, BASE + 16)
         for case in OFFSET_CASES:
+            self.assertIn(case, program.chunks)
+
+    def test_rldicr_offset_table_targets_discovered_with_toc(self):
+        program = discover_functions(
+            rldicr_switch_words(0), BASE, [BASE], toc=OFFSET_TOC)
+        func = program.functions[0]
+        self.assertEqual(len(func.jump_tables), 1)
+        table = func.jump_tables[0]
+        self.assertEqual(table.table, RLDICR_TABLE)
+        self.assertEqual(table.count, 3)
+        self.assertEqual(table.targets, RLDICR_CASES)
+        self.assertEqual(table.default, RLDICR_DEFAULT)
+        for case in RLDICR_CASES:
             self.assertIn(case, program.chunks)
 
     def test_offset_table_without_toc_is_not_guessed(self):

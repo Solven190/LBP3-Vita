@@ -387,6 +387,114 @@ def _offset_jump_table_at(words, base, end, site, toc):
                      targets=tuple(targets), default=site + 8)
 
 
+def _offset_jump_table_rldicr_at(words, base, end, site, toc):
+    """Match the rldicr offset jump-table pattern at a cmpli.
+
+    A prologue may sit between the bounds check and dispatch:
+    within a short window after the cmpli there is a branch
+    greater-than to the default block, an rldicl copy of the
+    index (sh=0, mb=1), and the dispatch sequence lwz loading
+    the table base from a TOC slot, rldicr scaling the copy by
+    4 (sh=2, mb=59), lwzx, extsw, add, mtctr, bcctr. Entries
+    are signed offsets from the table base. A partial shape
+    returns None; a full shape with a bad table or entry is a
+    named error.
+    """
+    if toc is None:
+        return None
+    start = (site - base) // 4
+    window = range(start + 1, min(start + 42, len(words)))
+    try:
+        cmp_ins = decode(words[start], site)
+    except UnknownInstruction:
+        return None
+    if cmp_ins.mnemonic != "cmpli" or cmp_ins.ops.get("l"):
+        return None
+    index = cmp_ins.ops["ra"]
+    count = cmp_ins.ops["ui"] + 1
+    default = None
+    copies = set()
+    for at in window:
+        try:
+            ins = decode(words[at], base + 4 * at)
+        except UnknownInstruction:
+            continue
+        if ins.mnemonic == "bc" and ins.ops["bo"] == 12 and \
+                not ins.ops["lk"] and \
+                ins.ops["bi"] == cmp_ins.ops["bf"] * 4 + 1:
+            default = ins.ops["li"]
+        if ins.mnemonic == "rldicl" and ins.ops["ra"] == index \
+                and (ins.ops["sh"], ins.ops["mb"]) == (0, 1):
+            copies.add(ins.ops["rt"])
+    if default is None or not copies:
+        return None
+    for dstart in window:
+        if dstart + 7 > len(words):
+            break
+        try:
+            seq = [decode(words[dstart + i],
+                          base + 4 * (dstart + i))
+                   for i in range(7)]
+        except UnknownInstruction:
+            continue
+        names = [ins.mnemonic for ins in seq]
+        if names != ["lwz", "rldicr", "lwzx", "extsw", "add",
+                     "mtctr", "bcctr"]:
+            continue
+        lwz, scale, lwzx, extsw, add, mtctr, bcctr = seq
+        table_reg = lwz.ops["rt"]
+        if lwz.ops["ra"] != 2:
+            continue
+        slot = toc + lwz.ops["d"]
+        if slot % 4 or not base <= slot < end:
+            continue
+        offset_reg = scale.ops["rt"]
+        if scale.ops["ra"] not in copies or \
+                (scale.ops["sh"], scale.ops["mb"]) != (2, 59):
+            continue
+        target_reg = lwzx.ops["rt"]
+        if {lwzx.ops["ra"], lwzx.ops["rb"]} != \
+                {offset_reg, table_reg}:
+            continue
+        if extsw.ops["rt"] != target_reg or \
+                extsw.ops["ra"] != target_reg:
+            continue
+        if add.ops["rt"] != target_reg or \
+                {add.ops["ra"], add.ops["rb"]} != \
+                {target_reg, table_reg}:
+            continue
+        if mtctr.ops["rt"] != target_reg:
+            continue
+        if bcctr.ops["bo"] != 20 or bcctr.ops["bi"] or \
+                bcctr.ops["lk"]:
+            continue
+        if len({index, table_reg, offset_reg, target_reg}) != 4:
+            continue
+        table = words[(slot - base) // 4]
+        if table % 4:
+            raise DiscoveryError(
+                site,
+                f"jump table at 0x{table:08x} is not 4-aligned")
+        if not base <= table or table + 4 * count > end:
+            raise DiscoveryError(
+                site,
+                f"jump table [0x{table:08x}, "
+                f"0x{table + 4 * count:08x}) is outside the image "
+                f"[0x{base:08x}, 0x{end:08x})")
+        targets = []
+        for i in range(count):
+            entry = table + 4 * i
+            raw = words[(entry - base) // 4]
+            offset = raw - (1 << 32) if raw >> 31 else raw
+            target = table + offset
+            _validate_target(entry, target, base, end,
+                             f"jump table entry {i}")
+            targets.append(target)
+        return JumpTable(site=site, table=table, count=count,
+                         targets=tuple(targets), default=default)
+    return None
+
+
 def _walk_function(words, base, end, seed, seeds, external,
                    call_targets, branch_sources, toc=None):
     """Walk one seed's reachable extent; DiscoveryError if blocked."""
@@ -411,7 +519,10 @@ def _walk_function(words, base, end, seed, seeds, external,
         m = instr.mnemonic
         if m == "cmpli":
             table = _jump_table_at(words, base, end, address) or \
-                _offset_jump_table_at(words, base, end, address, toc)
+                _offset_jump_table_at(words, base, end, address,
+                                      toc) or \
+                _offset_jump_table_rldicr_at(words, base, end,
+                                             address, toc)
             if table is not None:
                 jump_tables[address] = table
                 for target in table.targets:
