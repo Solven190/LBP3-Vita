@@ -277,15 +277,48 @@ class PpuTests(unittest.TestCase):
             x(40, 8, 5, 3),           # subf r8 = r3 - r5
             x(235, 9, 5, 3),          # mullw INT32_MAX * -1
             d(14, 10, 0, 31),
-            x(24, 11, 5, 10),         # slw by 31
+            x(24, 5, 11, 10),         # slw r11 = r5 << 31
             d(14, 10, 0, 32),
-            x(536, 12, 3, 10),        # srw by 32 -> 0
-            x(792, 13, 3, 10),        # sraw -1 by 32 -> -1
+            x(536, 3, 12, 10),        # srw r12 = r3 >> 32 -> 0
+            x(792, 3, 13, 10),        # sraw r13 = -1 >> 32 -> -1
             d(28, 14, 3, 0),          # andi. -> 0, CR0 equal
-            x(476, 15, 3, 3),         # nand
+            x(476, 3, 15, 3),         # nand r15 = ~(r3 & r3)
             BLR,
         ]
         self.compare(words, [0] * 16, bytes(64))
+
+    def test_logical_x_form_destination(self):
+        # Logical and register-shift X-forms name the destination
+        # in the RA field and the first source in the RS field
+        # (or RA,RS,RB), unlike arithmetic forms (add RT,RA,RB).
+        # x() below takes the raw fields (xo, rs, ra, rb), so
+        # x(444, 3, 4, 3) is mr r4,r3. Expected values are stated
+        # directly, not through the reference interpreter.
+        words = [
+            d(14, 3, 0, 0x0F0F),     # r3 = 0x0f0f
+            d(14, 5, 0, 0x00FF),     # r5 = 0x00ff
+            x(444, 3, 4, 3),          # or r4 = r3 | r3 (mr r4,r3)
+            x(28, 3, 6, 5),           # and r6 = r3 & r5
+            x(316, 3, 7, 5),          # xor r7 = r3 ^ r5
+            x(124, 3, 8, 5),          # nor r8 = ~(r3 | r5)
+            x(476, 3, 9, 5),          # nand r9 = ~(r3 & r5)
+            d(14, 10, 0, 4),          # r10 = 4
+            x(24, 3, 11, 10),         # slw r11 = r3 << 4
+            x(536, 3, 12, 10),        # srw r12 = r3 >> 4
+            x(27, 3, 13, 10),         # sld r13 = r3 << 4
+            x(539, 3, 14, 10),        # srd r14 = r3 >> 4
+            d(14, 15, 0, -256),       # r15 = -256
+            x(792, 15, 15, 10),       # sraw r15 = -256 >> 4 = -16
+            BLR,
+        ]
+        got, _ = run_generated(words, [0] * 16, bytes(64))
+        mask = (1 << 64) - 1
+        want = {3: 0x0F0F, 4: 0x0F0F, 5: 0x00FF, 6: 0x000F,
+                7: 0x0FF0, 8: (~0x0FFF) & mask, 9: (~0x000F) & mask,
+                11: 0xF0F0, 12: 0x00F0, 13: 0xF0F0, 14: 0x00F0,
+                15: (-16) & mask}
+        for reg, value in want.items():
+            self.assertEqual(int(got[f"gpr{reg}"]), value, f"gpr{reg}")
 
     def test_doubleword_register_shifts(self):
         # sld/srd shift the full 64 bits by the low 7 bits of rb;
@@ -297,16 +330,16 @@ class PpuTests(unittest.TestCase):
         words = [
             d(14, 3, 0, -1),          # r3 = all ones
             d(14, 4, 0, 63),
-            x(27, 5, 3, 4),           # sld by 63 -> top bit only
-            x(539, 6, 3, 4),          # srd by 63 -> 1
+            x(27, 3, 5, 4),           # sld r5 = r3 << 63, top bit only
+            x(539, 3, 6, 4),          # srd r6 = r3 >> 63 -> 1
             d(14, 4, 0, 64),
-            x(27, 7, 3, 4),           # sld by 64 -> 0
-            x(539, 8, 3, 4),          # srd by 64 -> 0
-            x(24, 9, 3, 4),           # slw by 64 -> 0, not by 0
-            x(536, 10, 3, 4),         # srw by 64 -> 0
-            x(792, 11, 3, 4),         # sraw -1 by 64 -> -1
+            x(27, 3, 7, 4),           # sld r7 = r3 << 64 -> 0
+            x(539, 3, 8, 4),          # srd r8 = r3 >> 64 -> 0
+            x(24, 3, 9, 4),           # slw r9 = r3 << 64 -> 0, not by 0
+            x(536, 3, 10, 4),         # srw r10 = r3 >> 64 -> 0
+            x(792, 3, 11, 4),         # sraw r11 = -1 >> 64 -> -1
             d(14, 4, 0, 127),
-            x(539, 12, 3, 4),         # srd by 127 -> 0
+            x(539, 3, 12, 4),         # srd r12 = r3 >> 127 -> 0
             BLR,
         ]
         self.compare(words, [0] * 16, bytes(64))

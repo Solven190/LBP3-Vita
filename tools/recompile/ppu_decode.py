@@ -659,7 +659,14 @@ def decode(word, address=0):
             if f["rc"] and not has_rc:
                 raise UnknownInstruction(address, word)
             ops = {key: f[key] for key in keys}
-            if mnemonic in ("andc", "orc", "eqv"):
+            if mnemonic in ("and", "andc", "or", "orc", "xor", "eqv",
+                            "nand", "nor", "slw", "srw", "sraw",
+                            "sld", "srd"):
+                # Logical and register-shift X-forms name the
+                # destination in the RA field and the first
+                # source in the RS field (or RA,RS,RB), unlike
+                # arithmetic forms (add RT,RA,RB). Normalize to
+                # rt=destination, ra=first source.
                 ops = {"rt": f["ra"], "ra": f["rt"], "rb": f["rb"]}
             if mnemonic in ("cmp", "cmpl"):
                 ops["l"] = (word >> 21) & 1
