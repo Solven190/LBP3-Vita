@@ -123,6 +123,24 @@ public:
         return container.base + offset;
     }
 
+    // Semaphores (sys_semaphore_create): an id naming a counter
+    // with initial and maximum values.
+    struct Semaphore {
+        std::int64_t value = 0;
+        std::int64_t maximum = 0;
+    };
+    std::uint32_t create_semaphore(std::int64_t initial,
+                                   std::int64_t maximum) {
+        const std::uint32_t id = next_semaphore_id_++;
+        semaphores_[id] = {initial, maximum};
+        return id;
+    }
+    Semaphore* find_semaphore(std::uint32_t id) {
+        const auto it = semaphores_.find(id);
+        return it == semaphores_.end() ? nullptr : &it->second;
+    }
+    std::size_t semaphore_count() const { return semaphores_.size(); }
+
     void info(const std::string& component,
               const std::string& event, const std::string& detail) {
         log_.info(component, event, detail);
@@ -151,6 +169,8 @@ private:
     std::unordered_map<std::uint32_t, MemoryContainer>
         memory_containers_;
     std::uint32_t next_container_id_ = 1;
+    std::unordered_map<std::uint32_t, Semaphore> semaphores_;
+    std::uint32_t next_semaphore_id_ = 1;
     std::uint64_t exception_handler_mask_ = 0;
 };
 

@@ -278,6 +278,18 @@ std::int64_t sys_time_get_system_time(Kernel& kernel) {
     return static_cast<std::int64_t>(kernel.now_us());
 }
 
+// sys_ppu_thread_get_id(thread_id*): identified in the psdevwiki
+// Fnids table; writes the calling thread's id as a u32. This
+// runtime runs one guest thread so far, with a fixed nonzero id.
+std::int64_t sys_ppu_thread_get_id(PpuState& state,
+                                   GuestMemory& memory) {
+    const std::uint64_t out = state.gpr[3];
+    if (out > memory.capacity() || 4 > memory.capacity() - out)
+        return kCellEinval;
+    guest_store(memory, out, 1, 4);
+    return kCellOk;
+}
+
 } // namespace
 
 void register_boot_services(Kernel& kernel) {
@@ -302,6 +314,11 @@ void register_boot_services(Kernel& kernel) {
             return sys_lwmutex_unlock(kernel, state, memory);
         });
     kernel.register_guest_service(
+        "sysPrxForUser:0x350d454e",
+        [](PpuState& state, GuestMemory& memory) {
+            return sys_ppu_thread_get_id(state, memory);
+        });
+    kernel.register_guest_service(
         "sysPrxForUser:0x8461e528",
         [&kernel](PpuState&, GuestMemory&) {
             return sys_time_get_system_time(kernel);
@@ -310,6 +327,75 @@ void register_boot_services(Kernel& kernel) {
 
 void handle_syscall(Kernel& kernel, PpuState& state, GuestMemory& memory) {
     const std::uint64_t number = state.gpr[11];
+    if (number == 147) {
+        // sys_time_get_timebase_frequency(void): documented on
+        // the PS3 Developer wiki LV2 syscall table; the PS3
+        // timebase runs at 79.8 MHz.
+        state.gpr[3] = 79800000ULL;
+        return;
+    }
+    if (number == 90) {
+        // sys_semaphore_create(sem*, attr, initial, max):
+        // documented on the PS3 Developer wiki LV2 syscall table.
+        // The id is written through the out-pointer as a u32.
+        const std::uint64_t out = state.gpr[3];
+        const auto initial =
+            static_cast<std::int64_t>(state.gpr[5]);
+        const auto maximum =
+            static_cast<std::int64_t>(state.gpr[6]);
+        if (out > memory.capacity() ||
+            4 > memory.capacity() - out || initial < 0 ||
+            maximum < initial) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEinval));
+            return;
+        }
+        const std::uint32_t id =
+            kernel.create_semaphore(initial, maximum);
+        guest_store(memory, out, id, 4);
+        state.gpr[3] = kCellOk;
+        return;
+    }
+    if (number == 144) {
+        // sys_time_get_timezone(timezone*, summertime*): documented
+        // on the PS3 Developer wiki LV2 syscall table. This runtime
+        // reports UTC with no summertime, both as s32.
+        const std::uint64_t tz_out = state.gpr[3];
+        const std::uint64_t dst_out = state.gpr[4];
+        if (tz_out > memory.capacity() ||
+            4 > memory.capacity() - tz_out ||
+            dst_out > memory.capacity() ||
+            4 > memory.capacity() - dst_out) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEinval));
+            return;
+        }
+        guest_store(memory, tz_out, 0, 4);
+        guest_store(memory, dst_out, 0, 4);
+        state.gpr[3] = kCellOk;
+        return;
+    }
+    if (number == 145) {
+        // sys_time_get_current_time(sec*, nsec*): documented on
+        // the PS3 Developer wiki LV2 syscall table. Both outputs
+        // are 64-bit; the epoch is this runtime's monotonic clock,
+        // consistent with sys_time_get_system_time.
+        const std::uint64_t sec_out = state.gpr[3];
+        const std::uint64_t nsec_out = state.gpr[4];
+        if (sec_out > memory.capacity() ||
+            8 > memory.capacity() - sec_out ||
+            nsec_out > memory.capacity() ||
+            8 > memory.capacity() - nsec_out) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEinval));
+            return;
+        }
+        const std::uint64_t us = kernel.now_us();
+        guest_store(memory, sec_out, us / 1000000ULL, 8);
+        guest_store(memory, nsec_out, (us % 1000000ULL) * 1000ULL, 8);
+        state.gpr[3] = kCellOk;
+        return;
+    }
     if (number == 324) {
         // sys_memory_container_create(container*, size): the
         // PSL1GHT sys/memory.h prototype

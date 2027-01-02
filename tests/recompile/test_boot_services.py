@@ -301,6 +301,24 @@ int main() {
     check(second - first >= 1000 && second - first <= 500000,
           "system time unit is microseconds");
 
+    // sys_ppu_thread_get_id(thread_id*): writes the calling
+    // thread's id as u32 and returns ok; bad pointer is einval.
+    const auto* tid_stub = guest::services::find_service_stub(0x101A0);
+    check(tid_stub != nullptr, "thread id stub bound");
+    PpuState tid;
+    tid.gpr[3] = 0x26000;
+    tid.lr = 0x7000;
+    if (tid_stub) tid_stub->call(kernel, tid, memory);
+    check(static_cast<std::int64_t>(tid.gpr[3]) == 0,
+          "thread id returns ok");
+    check(guest_load(memory, 0x26000, 4).value_or(0) != 0,
+          "thread id written nonzero");
+    PpuState tid_bad;
+    tid_bad.gpr[3] = 0x7fffffff;
+    if (tid_stub) tid_stub->call(kernel, tid_bad, memory);
+    check(static_cast<std::uint32_t>(tid_bad.gpr[3]) == 0x80010002u,
+          "thread id bad pointer einval");
+
     // Syscall 988 through the handler the dispatcher installs.
     PpuState c;
     c.gpr[11] = 988;
@@ -317,6 +335,62 @@ int main() {
     guest::services::handle_syscall(kernel, bad_sc, memory);
     check(static_cast<std::uint32_t>(bad_sc.gpr[3]) == 0x80010002u,
           "syscall 988 bad mask einval");
+
+    // Syscall 147: sys_time_get_timebase_frequency(void) returns
+    // the PS3 timebase rate, 79.8 MHz, in r3.
+    PpuState tb_freq;
+    tb_freq.gpr[11] = 147;
+    guest::services::handle_syscall(kernel, tb_freq, memory);
+    check(tb_freq.gpr[3] == 79800000ULL, "syscall 147 timebase freq");
+    check(!tb_freq.trapped, "syscall 147 no trap");
+
+    // Syscall 145: sys_time_get_current_time(sec*, nsec*) writes
+    // both as u64 and returns ok; bad pointer is einval.
+    PpuState now;
+    now.gpr[11] = 145;
+    now.gpr[3] = 0x26100;
+    now.gpr[4] = 0x26108;
+    guest::services::handle_syscall(kernel, now, memory);
+    check(static_cast<std::int64_t>(now.gpr[3]) == 0,
+          "syscall 145 ok");
+    check(guest_load(memory, 0x26108, 8).value_or(0) < 1000000000ULL,
+          "syscall 145 nsec in range");
+    PpuState now_bad;
+    now_bad.gpr[11] = 145;
+    now_bad.gpr[3] = 0x7fffffff;
+    now_bad.gpr[4] = 0x26108;
+    guest::services::handle_syscall(kernel, now_bad, memory);
+    check(static_cast<std::uint32_t>(now_bad.gpr[3]) == 0x80010002u,
+          "syscall 145 bad pointer einval");
+
+    // Syscall 144: sys_time_get_timezone(int*, int*) writes both
+    // as s32 (this runtime reports UTC, no summertime).
+    guest_store(memory, 0x26200, 0x7fffffff, 4);
+    guest_store(memory, 0x26204, 0x7fffffff, 4);
+    PpuState tz;
+    tz.gpr[11] = 144;
+    tz.gpr[3] = 0x26200;
+    tz.gpr[4] = 0x26204;
+    guest::services::handle_syscall(kernel, tz, memory);
+    check(static_cast<std::int64_t>(tz.gpr[3]) == 0, "syscall 144 ok");
+    check(guest_load(memory, 0x26200, 4).value_or(1) == 0,
+          "syscall 144 timezone zero");
+    check(guest_load(memory, 0x26204, 4).value_or(1) == 0,
+          "syscall 144 summertime zero");
+
+    // Syscall 90: sys_semaphore_create(sem*, attr, initial, max)
+    // writes a nonzero semaphore id as u32 and returns ok.
+    PpuState sem;
+    sem.gpr[11] = 90;
+    sem.gpr[3] = 0x26300;
+    sem.gpr[4] = 0x26310;
+    sem.gpr[5] = 0;
+    sem.gpr[6] = 0x7fffffff;
+    guest::services::handle_syscall(kernel, sem, memory);
+    check(static_cast<std::int64_t>(sem.gpr[3]) == 0, "syscall 90 ok");
+    check(guest_load(memory, 0x26300, 4).value_or(0) != 0,
+          "syscall 90 id written nonzero");
+    check(kernel.semaphore_count() == 1, "syscall 90 registered");
 
     // Syscall 352: user memory size {u32 total, u32 available}.
     PpuState mem_info;
@@ -501,11 +575,11 @@ class BootServicesTest(unittest.TestCase):
     def test_boot_services_synthetic(self):
         imports = [{
             "library": "sysPrxForUser",
-            "num_func": 5,
+            "num_func": 6,
             "func_nids": [0x744680A2, 0x2F85C0EF, 0x8461E528,
-                          0x1573DC3F, 0x1BC200F4],
+                          0x1573DC3F, 0x1BC200F4, 0x350D454E],
             "func_entries": [0x10100, 0x10120, 0x10140, 0x10160,
-                             0x10180],
+                             0x10180, 0x101A0],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }]
