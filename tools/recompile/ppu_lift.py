@@ -1167,7 +1167,7 @@ def _emit(instr, targets):
             sh = f"({_gpr(ops['rb'])} & 63)"
             rot = (f"(({src} << {sh}) | "
                    f"({src} >> ((64 - {sh}) & 63)))")
-            mb, me = (ops["mb"], 63) if m == "rldcl" else (0, ops["mb"])
+            mb, me = ops["mb"], 63
             expr = f"{rot} & 0x{mask64(mb, me):016x}ULL"
             return done([f"{rt} = {expr};"])
         sh = ops["sh"]
@@ -1175,7 +1175,11 @@ def _emit(instr, targets):
         if m == "rldicl":
             expr = f"{rot} & 0x{mask64(ops['mb'], 63):016x}ULL"
         elif m == "rldicr":
-            expr = f"{rot} & 0x{mask64(0, ops['mb']):016x}ULL"
+            # Mask runs mb..63, as in rldicl: real code scales a
+            # small index by 4 with sh=2, mb=59 and reads the
+            # result as a table offset, which only works when the
+            # low mask bits survive.
+            expr = f"{rot} & 0x{mask64(ops['mb'], 63):016x}ULL"
         elif m == "rldic":
             expr = f"{rot} & 0x{mask64(ops['mb'], 63 - sh):016x}ULL"
         else:  # rldimi inserts into the destination under the mask

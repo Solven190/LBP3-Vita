@@ -133,7 +133,10 @@ class Ppu64Tests(unittest.TestCase):
             (md(3, 5, 40, 24, 0), 0x0123456789ABCDEF, 0,
              rotl(0x0123456789ABCDEF, 40) & mask64(24, 63)),
             (md(3, 5, 1, 62, 1), 0x8000000000000001, 0,
-             rotl(0x8000000000000001, 1) & mask64(0, 62)),
+             rotl(0x8000000000000001, 1) & mask64(62, 63)),
+            # Scaling a small index by 4: rotate left 2 under the
+            # low mask bits 59..63 keeps 12, not 0.
+            (md(3, 5, 2, 59, 1), 3, 0, 12),
             (md(3, 5, 63, 63, 2), 0x0123456789ABCDEF, 0,
              rotl(0x0123456789ABCDEF, 63) & mask64(63, 0)),
             (md(3, 5, 8, 8, 3), 0xFF, 0x0123456789ABCDEF,
@@ -142,7 +145,7 @@ class Ppu64Tests(unittest.TestCase):
             (mds(3, 5, 4, 0, 8), 0x8000000000000001, 65,
              rotl(0x8000000000000001, 1)),
             (mds(3, 5, 4, 63, 9), 0x0123456789ABCDEF, 64,
-             rotl(0x0123456789ABCDEF, 0) & mask64(0, 63)),
+             rotl(0x0123456789ABCDEF, 0) & mask64(63, 63)),
         ]
         for word, a, b, want in cases:
             with self.subTest(word=hex(word)):
