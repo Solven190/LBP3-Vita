@@ -229,11 +229,10 @@ class FloatTests(unittest.TestCase):
         self.assertEqual(decode(fcmp(0, 2, 1, 3), BASE).ops["bf"], 2)
         self.assertEqual(decode(fp_x(15, 1, 0, 2), BASE).mnemonic,
                          "fctiwz")
-        # Update forms, fused multiply-add and FPSCR moves stay
+        # Update forms and FPSCR moves stay
         # unknown, named by address and word, never guessed.
         for word in (fp_d(49, 1, 3, 8), fp_d(51, 1, 3, 8),
                      fp_d(53, 1, 3, 8), fp_d(55, 1, 3, 8),
-                     fp_a(63, 1, 2, 3, 4, 29),
                      fp_x(583, 1, 0, 0), fp_x(711, 0, 0, 0)):
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)

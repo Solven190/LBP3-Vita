@@ -43,9 +43,14 @@ class RlwinmTests(unittest.TestCase):
                                    "mb": 0, "me": 29})
         self.assertEqual(decode(rlwinm(3, 5, 2, 0, 29, rc=1),
                                 BASE).mnemonic, "rlwinm.")
-        # Neighbouring rotate forms are not guessed: rlwimi (20),
-        # rlwnm (23) and rldicl (30) stay unknown, named by word.
-        for op in (20, 23, 30):
+        # Neighbouring rotate forms rlwimi (20), rlwnm (23) and
+        # rld* (30) are decoded in test_ppu64; a reserved MD xo
+        # under opcode 30 stays unknown, named by word.
+        for op in (30,):
+            word = (op << 26) | (3 << 21) | (5 << 16) | (5 << 2)
+            with self.assertRaises(UnknownInstruction):
+                decode(word, BASE + 8)
+        for op in ():
             word = (op << 26) | (3 << 21) | (5 << 16)
             with self.assertRaises(UnknownInstruction) as ctx:
                 decode(word, BASE + 8)

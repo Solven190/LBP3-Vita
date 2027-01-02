@@ -14,7 +14,13 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   overflow-enable forms stay unknown because XER is not modelled),
   sign extension (`extsb`/`extsh`/`extsw`) and `cntlzw`,
   `rlwinm` in all its rotate/mask forms (the record form
-  sets CR0 from the 32-bit result), and a floating-point core:
+  sets CR0 from the 32-bit result), the 64-bit group the real
+  entry code needs first (`ldu`/`stdu` update forms, base moving
+  only after a successful access; `rldicl`/`rldicr`/`rldic`/
+  `rldimi`/`rldcl`/`rldcr`; the carry/borrow family `addc`/
+  `subfc`/`adde`/`subfe`/`addze`/`subfze`/`addme`/`subfme` and
+  `addic`/`addic.`/`subfic` against the modelled XER CA bit),
+  and a floating-point core:
   `lfs`/`lfd`/`stfs`/`stfd`, single and double add/subtract/
   multiply/divide, `fcmpu`/`fcmpo` (a NaN sets the unordered
   condition value), `frsp`, `fmr`/`fneg`/`fabs`, and the integer
@@ -29,7 +35,7 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   registers hold lane bits, so load, store and move preserve NaN
   payloads exactly; an arithmetic NaN payload is host-defined.
   The neighbouring rotate forms
-  (`rlwimi`, `rlwnm`, `rld*`), floating-point update forms, fused
+  (`rlwimi`, `rlwnm`), floating-point update forms, fused
   scalar multiply-add, FPSCR moves, integer vector arithmetic,
   permute/select, vector element load/store and VSCR moves are
   not decoded yet; the

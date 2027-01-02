@@ -33,9 +33,7 @@ def _branch_condition(bo, bi):
     if bo & 16:
         cond_ok = "true"
     else:
-        bit = {0: f"(s.cr[{bi // 4}] < 0)", 1: f"(s.cr[{bi // 4}] == 1)",
-               2: f"(s.cr[{bi // 4}] == 0)",
-               3: f"(s.cr[{bi // 4}] == 2)"}[bi % 4]
+        bit = f"s.cr_bit({bi})"
         cond_ok = bit if bo & 8 else f"!{bit}"
     return lines, f"({ctr_ok} && {cond_ok})"
 
@@ -54,6 +52,11 @@ def _emit(instr, targets):
 
     if m == "nop":
         return ["// nop"]
+    if m == "sc":
+        # System call: service dispatch is not modelled yet, so the
+        # lifted stub traps by name instead of guessing a result.
+        return [f"s.trap_named(0x{instr.address:x}, "
+                f"0x{instr.word:08x}, \"syscall\");", "return;"]
     if m == "addi":
         return [f"{rt} = {_src_ra(ops)} + {ops['si']};"]
     if m == "addis":
@@ -63,7 +66,7 @@ def _emit(instr, targets):
         oper = {"ori": "|", "oris": "|", "xori": "^", "xoris": "^",
                 "andi": "&", "andis": "&"}[m]
         return done([f"{rt} = {_gpr(ops['ra'])} {oper} {value}ULL;"])
-    if m == "rlwinm":
+    if m in ("rlwinm", "rlwnm", "rlwimi"):
         # 32-bit rotate and mask; the upper half of the destination
         # is zeroed. The mask is folded here from mb/me.
         mask = 0
@@ -74,12 +77,23 @@ def _emit(instr, targets):
                 inside = bit >= ops["mb"] or bit <= ops["me"]
             if inside:
                 mask |= 1 << (31 - bit)
-        sh = ops["sh"]
+        if m == "rlwnm":
+            sh_expr = f"({_gpr(ops['rb'])} & 31)"
+            rot = (f"(v << {sh_expr}) | "
+                   f"(v >> ((32 - {sh_expr}) & 31))")
+        else:
+            sh = ops["sh"]
+            rot = f"(v << {sh}) | (v >> {(32 - sh) & 31})"
+        if m == "rlwimi":
+            result = (f"(static_cast<std::uint32_t>({rt}) "
+                      f"& ~0x{mask:08x}u) | (v & 0x{mask:08x}u)")
+        else:
+            result = f"v & 0x{mask:08x}u"
         lines = [
             f"{{ std::uint32_t v = static_cast<std::uint32_t>("
             f"{_gpr(ops['ra'])});",
-            f"  v = (v << {sh}) | (v >> {(32 - sh) & 31});",
-            f"  {rt} = v & 0x{mask:08x}u; }}",
+            f"  v = {rot};",
+            f"  {rt} = {result}; }}",
         ]
         if record:
             lines.append(f"s.record32({rt});")
@@ -92,7 +106,7 @@ def _emit(instr, targets):
         wide = ops.get("l", 0)
         if m == "cmpi":
             a = _gpr(ops["ra"]) if wide else \
-                f"static_cast<std::uint32_t>({_gpr(ops['ra'])})"
+                f"static_cast<std::int32_t>({_gpr(ops['ra'])})"
             return [f"s.set_cr({bf}, static_cast<std::int64_t>({a}), "
                     f"{ops['si']});"]
         if m == "cmpli":
@@ -134,7 +148,10 @@ def _emit(instr, targets):
                 f"return; }}"]
 
     if m in ("fadd", "fsub", "fdiv", "fmul",
-             "fadds", "fsubs", "fdivs", "fmuls", "frsp", "fmr",
+             "fadds", "fsubs", "fdivs", "fmuls",
+             "fmadd", "fmsub", "fnmadd", "fnmsub",
+             "fmadds", "fmsubs", "fnmadds", "fnmsubs", "fsel",
+             "frsp", "fmr",
              "fneg", "fabs", "fctiw", "fctiwz", "fctid", "fctidz",
              "fcfid"):
         if record:
@@ -157,6 +174,27 @@ def _emit(instr, targets):
         if m == "fcfid":
             return [f"{frt} = fp_convert_from_int(s.fpr[{ops['frb']}]);"]
         single = m.endswith("s")
+        if m == "fsel":
+            return [f"{frt} = s.fpr[{ops['fra']}] >= 0 ? "
+                    f"s.fpr[{ops['frc']}] : s.fpr[{ops['frb']}];"]
+        if m.rstrip("s") in ("fmadd", "fmsub", "fnmadd", "fnmsub"):
+            a = f"s.fpr[{ops['fra']}]"
+            b = f"s.fpr[{ops['frb']}]"
+            c = f"s.fpr[{ops['frc']}]"
+            if single:
+                a, b, c = (f"static_cast<float>({v})" for v in (a, b, c))
+            base = m.rstrip("s")
+            if base == "fmadd":
+                expr = f"std::fma({a}, {c}, {b})"
+            elif base == "fmsub":
+                expr = f"std::fma({a}, {c}, -({b}))"
+            elif base == "fnmadd":
+                expr = f"-std::fma({a}, {c}, {b})"
+            else:
+                expr = f"-std::fma({a}, {c}, -({b}))"
+            if single:
+                expr = f"static_cast<double>(static_cast<float>({expr}))"
+            return [f"{frt} = {expr};"]
         a = f"s.fpr[{ops['fra']}]"
         b = f"s.fpr[{ops['frc'] if m.startswith('fmul') else ops['frb']}]"
         oper = {"fadd": "+", "fsub": "-", "fmul": "*", "fdiv": "/"}[
@@ -207,19 +245,65 @@ def _emit(instr, targets):
                 f"    {body}",
                 "}"]
 
-    loads = {"lbz": 1, "lhz": 2, "lwz": 4, "ld": 8}
-    stores = {"stb": 1, "sth": 2, "stw": 4, "std": 8}
+    loads = {"lbz": 1, "lhz": 2, "lwz": 4, "ld": 8, "ldu": 8,
+             "lwzu": 4, "lbzu": 1, "lhzu": 2, "lha": 2, "lhau": 2}
+    stores = {"stb": 1, "sth": 2, "stw": 4, "std": 8, "stdu": 8,
+              "stwu": 4, "stbu": 1, "sthu": 2}
     if m in loads or m in stores:
         size = loads.get(m) or stores[m]
-        ea = _ea(ops, "ds" if m in ("ld", "std") else "d")
+        update = m.endswith("u") and m not in ("lwz",)
+        ea = _ea(ops, "ds" if m in ("ld", "std", "ldu", "stdu") else "d")
+        if update and not ops["ra"]:
+            # Update form with ra = 0 is invalid; trap by name.
+            return [f"s.trap_named(0x{instr.address:x}, "
+                    f"0x{instr.word:08x}, \"update_ra_zero\");",
+                    "return;"]
+        base = _gpr(ops["ra"])
         if m in loads:
+            lines = [f"{{ auto v = guest_load(memory, {ea}, {size});",
+                     f"  if (!v) {{ s.trap(0x{instr.address:x}, "
+                     f"0x{instr.word:08x}); return; }}",
+                     f"  {rt} = *v; }}"]
+            if m in ("lha", "lhau"):
+                lines[-1] = (f"  {rt} = static_cast<std::uint64_t>("
+                             f"static_cast<std::int64_t>("
+                             f"static_cast<std::int16_t>(*v))); }}")
+        else:
+            lines = [f"if (!guest_store(memory, {ea}, {rt}, {size})) {{",
+                     f"    s.trap(0x{instr.address:x}, "
+                     f"0x{instr.word:08x}); return; }}"]
+        if update:
+            # Base moves only after the access succeeded.
+            lines.append(f"{base} = {ea};")
+        return lines
+    if m in ("dcbst", "dcbf", "dcbtst", "dcbt", "dcbi", "icbi",
+             "sync", "eieio"):
+        # Cache and barrier hints: no architectural state in the
+        # model; ordering is the host's single thread.
+        return [f"// {m}"]
+    if m == "dcbz":
+        ea = f"({_src_ra(ops)} + {_gpr(ops['rb'])})"
+        return [f"for (int i = 0; i < 128; i += 8)",
+                f"    if (!guest_store(memory, ({ea} & ~127ULL) + i, 0, 8)) {{",
+                f"        s.trap(0x{instr.address:x}, "
+                f"0x{instr.word:08x}); return; }}"]
+    if m in ("lwarx", "ldarx", "stwcx", "stdcx"):
+        size = 4 if m in ("lwarx", "stwcx") else 8
+        ea = f"({_src_ra(ops)} + {_gpr(ops['rb'])})"
+        if m in ("lwarx", "ldarx"):
             return [f"{{ auto v = guest_load(memory, {ea}, {size});",
                     f"  if (!v) {{ s.trap(0x{instr.address:x}, "
                     f"0x{instr.word:08x}); return; }}",
-                    f"  {rt} = *v; }}"]
-        return [f"if (!guest_store(memory, {ea}, {rt}, {size})) {{",
-                f"    s.trap(0x{instr.address:x}, 0x{instr.word:08x}); "
-                f"return; }}"]
+                    f"  {rt} = *v;",
+                    f"  s.reserve_valid = true;",
+                    f"  s.reserve_address = {ea}; }}"]
+        return [f"if (s.reserve_valid && s.reserve_address == {ea} &&",
+                f"    guest_store(memory, {ea}, {rt}, {size})) {{",
+                "    s.cr[0] = 0; s.sync_cr_bits(0);",
+                "} else {",
+                "    s.cr[0] = 1; s.sync_cr_bits(0);",
+                "}",
+                "s.reserve_valid = false;"]
     if m in ("lbzx", "lwzx", "stbx", "stwx"):
         size = 1 if m in ("lbzx", "stbx") else 4
         ea = f"({_src_ra(ops)} + {_gpr(ops['rb'])})"
@@ -232,10 +316,103 @@ def _emit(instr, targets):
                 f"    s.trap(0x{instr.address:x}, 0x{instr.word:08x}); "
                 f"return; }}"]
 
+    if m == "mfcr":
+        return [f"{rt} = 0;",
+                "for (int f = 0; f < 8; ++f)",
+                f"    {rt} |= static_cast<std::uint64_t>(s.cr_bits[f])"
+                " << (28 - 4 * f);"]
+    if m == "mtcrf":
+        lines = []
+        for f in range(8):
+            if ops["fxm"] & (0x80 >> f):
+                lines.append(
+                    f"s.cr_bits[{f}] = static_cast<unsigned>({rt} >> "
+                    f"{28 - 4 * f}) & 15u;")
+                lines.append(
+                    f"s.cr[{f}] = s.cr_bits[{f}] == 8 ? -1 : "
+                    f"s.cr_bits[{f}] == 4 ? 1 : "
+                    f"s.cr_bits[{f}] == 2 ? 0 : 2;")
+        return lines or ["// mtcrf with empty mask"]
+    if m == "mftb":
+        part = "s.time_base" if ops["spr"] == 268 else "(s.time_base >> 32)"
+        return [f"{rt} = {part};", "s.time_base += 1;"]
     if m in ("mflr", "mfctr"):
         return [f"{rt} = s.{m[2:]};"]
     if m in ("mtlr", "mtctr"):
         return [f"s.{m[2:]} = {rt};"]
+
+    if m in ("rldicl", "rldicr", "rldic", "rldimi",
+             "rldcl", "rldcr"):
+        def mask64(mb, me):
+            out = 0
+            for bit in range(64):
+                inside = mb <= bit <= me if mb <= me \
+                    else bit >= mb or bit <= me
+                if inside:
+                    out |= 1 << (63 - bit)
+            return out
+        src = _gpr(ops["ra"])
+        if m in ("rldcl", "rldcr"):
+            sh = f"({_gpr(ops['rb'])} & 63)"
+            rot = (f"(({src} << {sh}) | "
+                   f"({src} >> ((64 - {sh}) & 63)))")
+            mb, me = (ops["mb"], 63) if m == "rldcl" else (0, ops["mb"])
+            expr = f"{rot} & 0x{mask64(mb, me):016x}ULL"
+            return done([f"{rt} = {expr};"])
+        sh = ops["sh"]
+        rot = f"(({src} << {sh}) | ({src} >> {(64 - sh) & 63}))"
+        if m == "rldicl":
+            expr = f"{rot} & 0x{mask64(ops['mb'], 63):016x}ULL"
+        elif m == "rldicr":
+            expr = f"{rot} & 0x{mask64(0, ops['mb']):016x}ULL"
+        elif m == "rldic":
+            expr = f"{rot} & 0x{mask64(ops['mb'], 63 - sh):016x}ULL"
+        else:  # rldimi inserts into the destination under the mask
+            mask = mask64(ops["mb"], 63 - sh)
+            expr = (f"({rt} & ~0x{mask:016x}ULL) | "
+                    f"({rot} & 0x{mask:016x}ULL)")
+        return done([f"{rt} = {expr};"])
+
+    if m in ("srawi", "sradi"):
+        src = _gpr(ops["ra"])
+        if m == "srawi":
+            expr = (f"static_cast<std::uint64_t>(static_cast<std::int64_t>("
+                    f"static_cast<std::int32_t>({src}) >> {ops['sh']}))")
+        else:
+            expr = (f"static_cast<std::uint64_t>("
+                    f"static_cast<std::int64_t>({src}) >> {ops['sh']})")
+        return done([f"{rt} = {expr};"])
+
+    if m in ("addic", "subfic"):
+        # addic. arrives with m stripped of its dot and record set.
+        src = _src_ra(ops)
+        terms = [src, f"{ops['si']}ULL"] if m == "addic" else \
+            [f"{ops['si']}ULL", f"~{src}", "1"]
+        lines = ["{ unsigned __int128 t = " + " + ".join(
+                     f"static_cast<unsigned __int128>({t})"
+                     for t in terms) + ";",
+                 f"  {rt} = static_cast<std::uint64_t>(t);",
+                 "  s.xer_ca = (t >> 64) != 0; }"]
+        return done(lines)
+
+    if m in ("addc", "subfc", "adde", "subfe",
+             "addze", "subfze", "addme", "subfme"):
+        a = _gpr(ops["ra"])
+        b = _gpr(ops.get("rb", 0))
+        ca = "(s.xer_ca ? 1 : 0)"
+        terms = {
+            "addc": [a, b], "subfc": [b, f"~{a}", "1"],
+            "adde": [a, b, ca], "subfe": [b, f"~{a}", ca],
+            "addze": [a, ca], "subfze": [f"~{a}", ca],
+            "addme": [a, ca, "~0ULL"],
+            "subfme": [f"~{a}", ca, "~0ULL"],
+        }[m]
+        lines = ["{ unsigned __int128 t = " + " + ".join(
+                     f"static_cast<unsigned __int128>({t})"
+                     for t in terms) + ";",
+                 f"  {rt} = static_cast<std::uint64_t>(t);",
+                 "  s.xer_ca = (t >> 64) != 0; }"]
+        return done(lines)
 
     ra = _gpr(ops["ra"]) if "ra" in ops else "0"
     rb = _gpr(ops.get("rb", 0))
@@ -264,7 +441,11 @@ def _emit(instr, targets):
     x_ops = {
         "add": f"{rt} = {ra} + {rb};",
         "subf": f"{rt} = {rb} - {ra};",
+        "neg": f"{rt} = 0 - {ra};",
         "and": f"{rt} = {ra} & {rb};",
+        "andc": f"{rt} = {ra} & ~{rb};",
+        "orc": f"{rt} = {ra} | ~{rb};",
+        "eqv": f"{rt} = ~({ra} ^ {rb});",
         "or": f"{rt} = {ra} | {rb};",
         "xor": f"{rt} = {ra} ^ {rb};",
         "nand": f"{rt} = ~({ra} & {rb});",
@@ -289,6 +470,7 @@ def _emit(instr, targets):
                  f"static_cast<std::int32_t>({ra})));",
         "cntlzw": f"{rt} = std::countl_zero("
                   f"static_cast<std::uint32_t>({ra}));",
+        "cntlzd": f"{rt} = std::countl_zero({ra});",
         "slw": f"{rt} = ({rb} & 63) < 32 ? static_cast<std::uint32_t>("
                f"{ra} << ({rb} & 31)) : 0;",
         "srw": f"{rt} = ({rb} & 63) < 32 ? static_cast<std::uint32_t>("
@@ -299,6 +481,16 @@ def _emit(instr, targets):
     }
     if m in x_ops:
         return done([x_ops[m]])
+
+    if m in ("cror", "crand", "crxor", "crnor", "crnand",
+             "crorc", "crandc", "creqv"):
+        a = f"s.cr_bit({ops['bi']})"
+        b = f"s.cr_bit({ops['bb']})"
+        expr = {"cror": f"{a} || {b}", "crand": f"{a} && {b}",
+                "crxor": f"{a} != {b}", "crnor": f"!({a} || {b})",
+                "crnand": f"!({a} && {b})", "crorc": f"{a} || !{b}",
+                "crandc": f"{a} && !{b}", "creqv": f"{a} == {b}"}[m]
+        return [f"s.set_cr_bit({ops['bo']}, {expr});"]
 
     if m in ("b", "bl", "bc"):
         target = ops["li"]

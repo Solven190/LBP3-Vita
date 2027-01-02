@@ -35,8 +35,8 @@ def va_form(vd, va, vb, vc, xo):
 
 
 def ls_x(vd, ra, rb, xo):
-    # Vector load/store under opcode 31 uses an 11-bit XO field.
-    return (31 << 26) | (vd << 21) | (ra << 16) | (rb << 11) | xo
+    # Vector load/store under opcode 31 uses the 10-bit XO field.
+    return (31 << 26) | (vd << 21) | (ra << 16) | (rb << 11) | (xo << 1)
 
 
 def lvx(vd, ra, rb):

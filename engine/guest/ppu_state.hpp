@@ -25,6 +25,13 @@ struct PpuState {
     // Condition register fields: -1 less, 0 equal, 1 greater,
     // 2 unordered (floating-point compare with a NaN).
     int cr[8] = {};
+    // Raw CR bits per field (LT=8, GT=4, EQ=2, SO=1), kept in
+    // sync by the setters; CR logic instructions work on these.
+    unsigned cr_bits[8] = {};
+    bool xer_ca = false;
+    std::uint64_t time_base = 0;  // mftb counter, monotonic model
+    bool reserve_valid = false;  // lwarx/ldarx reservation
+    std::uint64_t reserve_address = 0;  // XER carry bit, carry/borrow family
     std::uint64_t lr = 0;
     std::uint64_t ctr = 0;
     std::uint64_t pc = 0;
@@ -49,15 +56,34 @@ struct PpuState {
         pc = address;
     }
 
+    void sync_cr_bits(int field) {
+        cr_bits[field] = cr[field] < 0 ? 8u
+                         : cr[field] == 1 ? 4u
+                         : cr[field] == 0 ? 2u : 1u;
+    }
     void set_cr(int field, std::int64_t a, std::int64_t b) {
         cr[field] = (a < b) ? -1 : (a > b) ? 1 : 0;
+        sync_cr_bits(field);
     }
     void set_cr_unsigned(int field, std::uint64_t a, std::uint64_t b) {
         cr[field] = (a < b) ? -1 : (a > b) ? 1 : 0;
+        sync_cr_bits(field);
     }
     void set_cr_float(int field, double a, double b) {
         cr[field] = (std::isnan(a) || std::isnan(b)) ? 2
                     : (a < b) ? -1 : (a > b) ? 1 : 0;
+        sync_cr_bits(field);
+    }
+    bool cr_bit(int bit) const {
+        return (cr_bits[bit / 4] >> (3 - bit % 4)) & 1u;
+    }
+    void set_cr_bit(int bit, bool value) {
+        unsigned mask = 1u << (3 - bit % 4);
+        if (value) cr_bits[bit / 4] |= mask;
+        else cr_bits[bit / 4] &= ~mask;
+        unsigned bits = cr_bits[bit / 4];
+        cr[bit / 4] = bits == 8 ? -1 : bits == 4 ? 1
+                      : bits == 2 ? 0 : 2;
     }
     // Record form: CR0 from a 64-bit result against zero.
     void record(std::uint64_t value) {

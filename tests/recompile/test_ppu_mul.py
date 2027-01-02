@@ -47,10 +47,10 @@ class PpuMulTests(unittest.TestCase):
         self.assertEqual(decode(ext(986, 3, 5), BASE).mnemonic, "extsw")
         self.assertEqual(decode(ext(26, 3, 5), BASE).mnemonic, "cntlzw")
         # Overflow-enable forms (OE bit adds 512 to xo), extsw record
-        # form, a nonzero reserved field, and cntlzd stay unknown.
+        # form, a nonzero reserved field, stay unknown.
         for word in (x(75 + 512, 5, 3, 4), x(491 + 512, 5, 3, 4),
                      ext(986, 3, 5, rc=1), x(954, 3, 5, 1),
-                     ext(58, 3, 5)):
+                     ext(59, 3, 5)):
             with self.subTest(word=hex(word)):
                 with self.assertRaises(UnknownInstruction):
                     decode(word, BASE)

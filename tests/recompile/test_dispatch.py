@@ -283,7 +283,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_unknown_and_fall_off_end_are_named(self):
         with self.assertRaises(DiscoveryError) as ctx:
-            discover_functions([0xFFFFFFFF, BLR], BASE, [BASE])
+            discover_functions([0x00000000, BLR], BASE, [BASE])
         self.assertIn("unknown instruction", str(ctx.exception))
         with self.assertRaises(DiscoveryError) as ctx:
             discover_functions([d(14, 3, 0, 1)], BASE, [BASE])

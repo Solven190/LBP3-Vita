@@ -260,10 +260,10 @@ class PpuTests(unittest.TestCase):
         self.assertEqual(decode(BLR, BASE).mnemonic, "blr")
         self.assertEqual(decode(x(266, 3, 4, 5, rc=1), BASE).mnemonic, "add.")
         with self.assertRaises(UnknownInstruction) as ctx:
-            decode(0xFFFFFFFF, BASE + 8)
+            decode(0x00000000, BASE + 8)
         self.assertEqual(ctx.exception.address, BASE + 8)
-        self.assertEqual(ctx.exception.word, 0xFFFFFFFF)
-        self.assertIn("0xffffffff", str(ctx.exception))
+        self.assertEqual(ctx.exception.word, 0x00000000)
+        self.assertIn("0x00000000", str(ctx.exception))
 
     def test_arithmetic_boundaries(self):
         words = [
@@ -324,7 +324,7 @@ class PpuTests(unittest.TestCase):
     def test_out_of_bounds_and_unknown_trap(self):
         words = [d(14, 3, 0, 60), d(32, 4, 3, 8), BLR]  # lwz at 68 of 64
         self.compare(words, [0] * 16, bytes(64))
-        words = [d(14, 3, 0, 7), 0xFFFFFFFF, d(14, 3, 0, 9), BLR]
+        words = [d(14, 3, 0, 7), 0x00000000, d(14, 3, 0, 9), BLR]
         self.compare(words, [0] * 16, bytes(64))
 
     def test_call_and_return(self):
