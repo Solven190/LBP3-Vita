@@ -391,6 +391,35 @@ class PpuTests(unittest.TestCase):
         gpr[3] = (0x1234 << 32) | 16
         self.compare(words, gpr, bytes(memory))
 
+    def test_rsx_local_memory_window(self):
+        # RSX local memory is guest-addressable at 0xC0000000
+        # (size 0x0F900000): real boot code stores a byte there
+        # right after cellGcmAddressToOffset(local base). The
+        # window is separate from the main arena.
+        words = [
+            d(15, 3, 0, -16384),      # lis r3, 0xC000
+            d(14, 4, 0, 0x5A),        # r4 = 0x5A
+            d(38, 4, 3, 0),           # stb r4, 0(r3)
+            d(34, 5, 3, 0),           # lbz r5, 0(r3)
+            d(36, 4, 3, 16),          # stw r4, 16(r3)
+            d(32, 6, 3, 16),          # lwz r6, 16(r3)
+            BLR,
+        ]
+        got, tail = run_generated(words, [0] * 16, bytes(64))
+        self.assertIn("trapped=0", tail)
+        self.assertEqual(int(got["gpr5"]), 0x5A)
+        self.assertEqual(int(got["gpr6"]), 0x5A)
+        self.assertEqual(got["mem"], bytes(64).hex())
+        # Just past the window still traps.
+        words = [
+            d(15, 3, 0, -16384),      # lis r3, 0xC000
+            d(15, 3, 3, 0x0F90),      # r3 += 0x0F900000
+            d(34, 5, 3, 0),           # lbz past the window
+            BLR,
+        ]
+        got, tail = run_generated(words, [0] * 16, bytes(64))
+        self.assertIn("trapped=1", tail)
+
     def test_out_of_bounds_and_unknown_trap(self):
         words = [d(14, 3, 0, 60), d(32, 4, 3, 8), BLR]  # lwz at 68 of 64
         self.compare(words, [0] * 16, bytes(64))

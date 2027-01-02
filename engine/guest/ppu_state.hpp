@@ -192,6 +192,10 @@ LBP3_NOINLINE inline std::optional<std::uint64_t> guest_load(
                                                std::uint64_t address,
                                                int bytes) {
     address &= 0xFFFFFFFFULL;
+    if (address >= kRsxLocalBase) {
+        return memory.local_load(static_cast<std::uint32_t>(address),
+                                 bytes);
+    }
     if (address > memory.capacity() ||
         static_cast<std::uint64_t>(bytes) > memory.capacity() - address) {
         return std::nullopt;
@@ -207,6 +211,10 @@ LBP3_NOINLINE inline std::optional<std::uint64_t> guest_load(
 LBP3_NOINLINE inline bool guest_store(GuestMemory& memory, std::uint64_t address,
                         std::uint64_t value, int bytes) {
     address &= 0xFFFFFFFFULL;
+    if (address >= kRsxLocalBase) {
+        return memory.local_store(static_cast<std::uint32_t>(address),
+                                  value, bytes);
+    }
     if (address > memory.capacity() ||
         static_cast<std::uint64_t>(bytes) > memory.capacity() - address) {
         return false;
@@ -225,9 +233,13 @@ LBP3_NOINLINE inline bool guest_store(GuestMemory& memory, std::uint64_t address
 // quadword first, so a failed access changes nothing.
 LBP3_NOINLINE inline std::optional<std::array<std::uint32_t, 4>>
 guest_load_vector(const GuestMemory& memory, std::uint64_t address) {
-    address &= ~std::uint64_t{15};
-    if (address > memory.capacity() ||
-        16 > memory.capacity() - address) {
+    address &= 0xFFFFFFFFULL & ~std::uint64_t{15};
+    if (address >= kRsxLocalBase) {
+        if (!memory.local_load(static_cast<std::uint32_t>(address), 16)) {
+            return std::nullopt;
+        }
+    } else if (address > memory.capacity() ||
+               16 > memory.capacity() - address) {
         return std::nullopt;
     }
     std::array<std::uint32_t, 4> lanes = {};
@@ -241,9 +253,13 @@ guest_load_vector(const GuestMemory& memory, std::uint64_t address) {
 LBP3_NOINLINE inline bool guest_store_vector(
     GuestMemory& memory, std::uint64_t address,
     const std::uint32_t (&lanes)[4]) {
-    address &= ~std::uint64_t{15};
-    if (address > memory.capacity() ||
-        16 > memory.capacity() - address) {
+    address &= 0xFFFFFFFFULL & ~std::uint64_t{15};
+    if (address >= kRsxLocalBase) {
+        if (!memory.local_load(static_cast<std::uint32_t>(address), 16)) {
+            return false;
+        }
+    } else if (address > memory.capacity() ||
+               16 > memory.capacity() - address) {
         return false;
     }
     for (int lane = 0; lane < 4; ++lane) {
