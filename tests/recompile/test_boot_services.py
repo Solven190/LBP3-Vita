@@ -857,18 +857,32 @@ int main() {
     sem_wait_empty.gpr[3] = sem_id;
     guest::services::handle_syscall(kernel, sem_wait_empty, memory);
     check(sem_wait_empty.yielded, "semaphore wait empty yields");
-    // Wait on an id no create has issued yet (a worker started
-    // before its creator created its semaphore): the wait must
-    // yield cooperatively instead of spinning on the error and
-    // starving the creator thread that would create it.
+    // A guest thread waiting with timeout 0 blocks: it yields
+    // for retry on resume and must not see a timeout error,
+    // or a worker pool tears itself down while its creator
+    // is still indexing.
+    PpuState sem_wait_guest;
+    sem_wait_guest.thread_id = 2;
+    sem_wait_guest.gpr[11] = 92;
+    sem_wait_guest.gpr[3] = sem_id;
+    sem_wait_guest.gpr[4] = 0;
+    guest::services::handle_syscall(kernel, sem_wait_guest,
+                                    memory);
+    check(sem_wait_guest.yielded,
+          "semaphore guest wait empty yields");
+    check(sem_wait_guest.gpr[3] == sem_id,
+          "semaphore guest wait empty keeps result for retry");
+    // Wait on an id no create has issued: a plain error, no
+    // yield-retry, or a zeroed id field would retry forever.
     PpuState sem_wait_unknown;
+    sem_wait_unknown.thread_id = 2;
     sem_wait_unknown.gpr[11] = 92;
     sem_wait_unknown.gpr[3] = 0;
     sem_wait_unknown.gpr[4] = 0;
     guest::services::handle_syscall(kernel, sem_wait_unknown,
                                     memory);
-    check(sem_wait_unknown.yielded,
-          "semaphore wait unknown id yields");
+    check(!sem_wait_unknown.yielded,
+          "semaphore wait unknown id does not yield");
     check(static_cast<std::int64_t>(sem_wait_unknown.gpr[3]) != 0,
           "semaphore wait unknown id fails");
     PpuState sem_post;
@@ -2199,6 +2213,10 @@ class BootServicesTest(unittest.TestCase):
         lines = ppu_lift._emit(instr, {})
         joined = "\n".join(lines)
         self.assertIn("syscall_handler", joined)
+        # A blocking syscall yields cooperatively: the chunk
+        # must return at the sc so the wait is retried on
+        # resume instead of the guest seeing a spurious error.
+        self.assertIn("if (s.yielded) return;", joined)
 
 
 if __name__ == "__main__":

@@ -709,6 +709,13 @@ def _walk_function(words, base, end, seed, seeds, external,
                 stack.append(target)
                 if m == "bc":
                     push_fallthrough()
+        elif m == "sc":
+            # A blocking syscall yields at the sc and retries
+            # it on resume, so the sc starts its own chunk and
+            # the next instruction is a resume site.
+            labels.add(address)
+            resumes.add(fallthrough)
+            push_fallthrough()
         elif m in ("blr", "bclr", "bcctr"):
             indirect.add(address)
             if instr.ops.get("lk"):

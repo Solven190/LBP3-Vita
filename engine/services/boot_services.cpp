@@ -1495,14 +1495,9 @@ void handle_syscall(Kernel& kernel, PpuState& state, GuestMemory& memory) {
         Kernel::Semaphore* sem = kernel.find_semaphore(
             static_cast<std::uint32_t>(state.gpr[3]));
         if (sem == nullptr) {
-            // A wait naming an id no create has issued yet is a
-            // worker started before its creator created its
-            // semaphore. Yield cooperatively so the creator can
-            // run and create it, instead of spinning on the
-            // error and starving that thread. Trywait and the
-            // other operations stay non-blocking.
-            if (number == 92)
-                state.yielded = true;
+            // Unknown id is a plain error. No yield-retry: a
+            // zeroed id field would otherwise retry forever
+            // and the guest never sees the failure.
             state.gpr[3] = static_cast<std::uint64_t>(
                 static_cast<std::int64_t>(kCellEinval));
             return;
@@ -1524,13 +1519,36 @@ void handle_syscall(Kernel& kernel, PpuState& state, GuestMemory& memory) {
             state.gpr[3] = kCellOk;
             return;
         }
-        if (sem->value <= 0 && number == 92)
-            kernel.run_pending_guest_threads(memory, 4000000);
-        sem = kernel.find_semaphore(
-            static_cast<std::uint32_t>(state.gpr[3]));
+        if (sem->value <= 0 && number == 92 &&
+            state.gpr[4] == 0 && state.thread_id == 1) {
+            // Main thread blocking wait (timeout 0): run
+            // pending guest threads in progress rounds, as
+            // join and usleep do, until a post lands or a
+            // round makes no progress (deadlock or idle pool).
+            for (int round = 0; round < 256; ++round) {
+                sem = kernel.find_semaphore(
+                    static_cast<std::uint32_t>(state.gpr[3]));
+                if (sem == nullptr || sem->value > 0)
+                    break;
+                if (!kernel.run_pending_guest_threads(
+                        memory, 4000000))
+                    break;
+            }
+            sem = kernel.find_semaphore(
+                static_cast<std::uint32_t>(state.gpr[3]));
+        }
         if (sem != nullptr && sem->value > 0) {
             --sem->value;
             state.gpr[3] = kCellOk;
+        } else if (number == 92 && state.gpr[4] == 0 &&
+                   state.thread_id != 1) {
+            // Guest thread blocking wait: yield for retry on
+            // resume, result untouched. Returning a timeout
+            // error here makes a worker pool tear itself down
+            // while its creator is still working, and running
+            // pending threads nested inside the wait reorders
+            // the pool against its creator.
+            state.yielded = true;
         } else {
             if (number == 92)
                 state.yielded = true;

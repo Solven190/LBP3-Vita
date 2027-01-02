@@ -197,7 +197,10 @@ def _emit(instr, targets):
                 f"    s.trap_named(0x{instr.address:x}, "
                 f"0x{instr.word:08x}, \"syscall\");",
                 "    return;",
-                "}"]
+                "}",
+                # Blocking wait: pc stays at the sc, which is
+                # its own chunk, so resume retries the wait.
+                "if (s.yielded) return;"]
     if m == "addi":
         return [f"{rt} = {_src_ra(ops)} + {ops['si']};"]
     if m == "addis":
