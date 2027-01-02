@@ -987,8 +987,13 @@ int main() {
 
 
     // cellGameContentPermit(content_info_path, usrdir_path):
-    // identified by recomputing the documented NID hash;
-    // writes empty paths and returns ok.
+    // identified by recomputing the documented NID hash.
+    // This runtime boots a disc game (cellGameBootCheck
+    // reports disc type 2), so the documented disc paths
+    // are written: content info under /dev_bdvd/PS3_GAME
+    // and usrdir below it, per the public ps3recomp
+    // cellGame implementation (MIT, reference only).
+    // Empty paths sent the guest hunting at the root.
     PpuState content_permit;
     const auto* content_permit_stub =
         guest::services::find_service_stub(0x10460);
@@ -1001,6 +1006,14 @@ int main() {
         content_permit_stub->call(kernel, content_permit, memory);
     check(static_cast<std::int64_t>(content_permit.gpr[3]) == 0,
           "cellGameContentPermit ok");
+    check(std::strcmp(reinterpret_cast<const char*>(
+                          memory.data(0x281C0)),
+                      "/dev_bdvd/PS3_GAME") == 0,
+          "cellGameContentPermit content path");
+    check(std::strcmp(reinterpret_cast<const char*>(
+                          memory.data(0x282C0)),
+                      "/dev_bdvd/PS3_GAME/USRDIR") == 0,
+          "cellGameContentPermit usrdir path");
 
     // cellGameDataCheck(type, dir_name, size): identified by
     // recomputing the documented NID hash. The guest treats a
@@ -1565,6 +1578,222 @@ int main() {
     check(static_cast<std::int64_t>(np_cb.gpr[3]) == 0,
           "sceNpManagerRegisterCallback ok");
 
+    // _sys_process_atexitspawn / _sys_process_at_Exitspawn
+    // (handler descriptor): identified by recomputing the
+    // documented NID hash. The handler is recorded; no exit
+    // delivery is claimed yet. A null handler is refused.
+    for (const std::uint64_t entry : {0x10700ull, 0x10720ull}) {
+        PpuState spawn;
+        const auto* spawn_stub =
+            guest::services::find_service_stub(entry);
+        check(spawn_stub != nullptr, "atexitspawn stub bound");
+        spawn.gpr[3] = 0x29500;
+        spawn.gpr[4] = 0;
+        spawn.lr = 0x5000;
+        if (spawn_stub) spawn_stub->call(kernel, spawn, memory);
+        check(static_cast<std::int64_t>(spawn.gpr[3]) == 0,
+              "atexitspawn ok");
+        spawn.gpr[3] = 0;
+        if (spawn_stub) spawn_stub->call(kernel, spawn, memory);
+        check(static_cast<std::int64_t>(spawn.gpr[3]) < 0,
+              "atexitspawn null refused");
+    }
+
+    // cellGameContentErrorDialog(type, errNeedSizeKB,
+    // dirName): identified by recomputing the documented
+    // NID hash; signature from the public ps3recomp
+    // cellGame header (MIT, reference only). Recorded and
+    // returns ok; no dialog is claimed. A null dirName is
+    // accepted, as the guest passes one.
+    PpuState dialog;
+    const auto* dialog_stub =
+        guest::services::find_service_stub(0x10760);
+    check(dialog_stub != nullptr, "content dialog stub bound");
+    dialog.gpr[3] = 101;
+    dialog.gpr[4] = 0;
+    dialog.gpr[5] = 0;
+    dialog.lr = 0x5000;
+    if (dialog_stub) dialog_stub->call(kernel, dialog, memory);
+    check(static_cast<std::int64_t>(dialog.gpr[3]) == 0,
+          "cellGameContentErrorDialog ok");
+
+    // cellFsSdataOpen(path, flags, fd, arg, size):
+    // identified by recomputing the documented NID hash;
+    // same shape as cellFsOpen, read-only only. An
+    // existing file opens, a missing one is CELL_ENOENT,
+    // write flags are refused. No SDATA unpack claimed.
+    PpuState sdata;
+    const auto* sdata_stub =
+        guest::services::find_service_stub(0x10780);
+    check(sdata_stub != nullptr, "sdata open stub bound");
+    std::memcpy(memory.data(0x29520), "/guest.txt", 11);
+    guest_store(memory, 0x29540, 0xFFFFFFFFu, 4);
+    sdata.gpr[3] = 0x29520;
+    sdata.gpr[4] = 0;
+    sdata.gpr[5] = 0x29540;
+    sdata.gpr[6] = 0;
+    sdata.gpr[7] = 0;
+    sdata.lr = 0x5000;
+    if (sdata_stub) sdata_stub->call(kernel, sdata, memory);
+    check(static_cast<std::int64_t>(sdata.gpr[3]) == 0,
+          "cellFsSdataOpen existing ok");
+    const std::uint64_t sdata_fd =
+        guest_load(memory, 0x29540, 4).value_or(0xFFFFFFFFu);
+    check(sdata_fd != 0xFFFFFFFFu, "cellFsSdataOpen fd written");
+    std::memcpy(memory.data(0x29520), "/missing.bin", 13);
+    sdata.gpr[3] = 0x29520;
+    if (sdata_stub) sdata_stub->call(kernel, sdata, memory);
+    check(static_cast<std::uint32_t>(sdata.gpr[3]) == 0x80010006u,
+          "cellFsSdataOpen missing enoent");
+    std::memcpy(memory.data(0x29520), "/guest.txt", 11);
+    sdata.gpr[3] = 0x29520;
+    sdata.gpr[4] = 1;
+    if (sdata_stub) sdata_stub->call(kernel, sdata, memory);
+    check(static_cast<std::int64_t>(sdata.gpr[3]) < 0,
+          "cellFsSdataOpen write refused");
+
+    // cellFsClose(fd): identified by recomputing the
+    // documented NID hash. Closing an open descriptor is
+    // ok; closing it again is CELL_EBADF (0x8001002a).
+    PpuState fs_close;
+    const auto* fs_close_stub =
+        guest::services::find_service_stub(0x10820);
+    check(fs_close_stub != nullptr, "cellFsClose stub bound");
+    fs_close.gpr[3] = sdata_fd;
+    fs_close.lr = 0x5000;
+    if (fs_close_stub) fs_close_stub->call(kernel, fs_close, memory);
+    check(static_cast<std::int64_t>(fs_close.gpr[3]) == 0,
+          "cellFsClose ok");
+    fs_close.gpr[3] = sdata_fd;
+    if (fs_close_stub) fs_close_stub->call(kernel, fs_close, memory);
+    check(static_cast<std::uint32_t>(fs_close.gpr[3]) == 0x8001002au,
+          "cellFsClose again ebadf");
+
+    // sceNpDrmIsAvailable(klicensee, path): identified by
+    // recomputing the documented NID hash; signature from
+    // the public ps3recomp sceNp header (MIT, reference
+    // only). Availability is ok for the user's own data;
+    // no decryption is claimed and the licence bytes are
+    // never recorded. Null arguments are refused.
+    PpuState drm;
+    const auto* drm_stub =
+        guest::services::find_service_stub(0x10840);
+    check(drm_stub != nullptr, "drm available stub bound");
+    std::memcpy(memory.data(0x29560), "/guest.txt", 11);
+    drm.gpr[3] = 0x29580;
+    drm.gpr[4] = 0x29560;
+    drm.lr = 0x5000;
+    if (drm_stub) drm_stub->call(kernel, drm, memory);
+    check(static_cast<std::int64_t>(drm.gpr[3]) == 0,
+          "sceNpDrmIsAvailable ok");
+    drm.gpr[3] = 0;
+    if (drm_stub) drm_stub->call(kernel, drm, memory);
+    check(static_cast<std::int64_t>(drm.gpr[3]) < 0,
+          "sceNpDrmIsAvailable null refused");
+
+    // cellFsMkdir(path, mode), cellFsOpendir(path, fd),
+    // cellFsReaddir(fd, entry, nread), cellFsClosedir(fd):
+    // identified by recomputing the documented NID hash;
+    // signatures from the public ps3recomp cellFs header
+    // (MIT, reference only). A created directory can be
+    // opened, reads as empty (nread 0), and closes; a
+    // second mkdir is CELL_EEXIST (0x80010014) and opening
+    // a missing directory is CELL_ENOENT.
+    PpuState mkdir_state;
+    const auto* mkdir_stub =
+        guest::services::find_service_stub(0x107A0);
+    check(mkdir_stub != nullptr, "cellFsMkdir stub bound");
+    std::memcpy(memory.data(0x295A0), "/save", 6);
+    mkdir_state.gpr[3] = 0x295A0;
+    mkdir_state.gpr[4] = 0755;
+    mkdir_state.lr = 0x5000;
+    if (mkdir_stub) mkdir_stub->call(kernel, mkdir_state, memory);
+    check(static_cast<std::int64_t>(mkdir_state.gpr[3]) == 0,
+          "cellFsMkdir ok");
+    mkdir_state.gpr[3] = 0x295A0;
+    if (mkdir_stub) mkdir_stub->call(kernel, mkdir_state, memory);
+    check(static_cast<std::uint32_t>(mkdir_state.gpr[3]) ==
+              0x80010014u,
+          "cellFsMkdir again eexist");
+    PpuState opendir_state;
+    const auto* opendir_stub =
+        guest::services::find_service_stub(0x107C0);
+    check(opendir_stub != nullptr, "cellFsOpendir stub bound");
+    guest_store(memory, 0x295C0, 0xFFFFFFFFu, 4);
+    opendir_state.gpr[3] = 0x295A0;
+    opendir_state.gpr[4] = 0x295C0;
+    opendir_state.lr = 0x5000;
+    if (opendir_stub)
+        opendir_stub->call(kernel, opendir_state, memory);
+    check(static_cast<std::int64_t>(opendir_state.gpr[3]) == 0,
+          "cellFsOpendir created ok");
+    const std::uint64_t dir_fd =
+        guest_load(memory, 0x295C0, 4).value_or(0xFFFFFFFFu);
+    check(dir_fd != 0xFFFFFFFFu, "cellFsOpendir fd written");
+    std::memcpy(memory.data(0x295A0), "/nope", 6);
+    opendir_state.gpr[3] = 0x295A0;
+    if (opendir_stub)
+        opendir_stub->call(kernel, opendir_state, memory);
+    check(static_cast<std::uint32_t>(opendir_state.gpr[3]) ==
+              0x80010006u,
+          "cellFsOpendir missing enoent");
+    PpuState readdir_state;
+    const auto* readdir_stub =
+        guest::services::find_service_stub(0x107E0);
+    check(readdir_stub != nullptr, "cellFsReaddir stub bound");
+    guest_store(memory, 0x29600, 99, 8);
+    readdir_state.gpr[3] = dir_fd;
+    readdir_state.gpr[4] = 0x29700;
+    readdir_state.gpr[5] = 0x29600;
+    readdir_state.lr = 0x5000;
+    if (readdir_stub)
+        readdir_stub->call(kernel, readdir_state, memory);
+    check(static_cast<std::int64_t>(readdir_state.gpr[3]) == 0 &&
+              guest_load(memory, 0x29600, 8).value_or(99) == 0,
+          "cellFsReaddir empty");
+    PpuState closedir_state;
+    const auto* closedir_stub =
+        guest::services::find_service_stub(0x10800);
+    check(closedir_stub != nullptr, "cellFsClosedir stub bound");
+    closedir_state.gpr[3] = dir_fd;
+    closedir_state.lr = 0x5000;
+    if (closedir_stub)
+        closedir_stub->call(kernel, closedir_state, memory);
+    check(static_cast<std::int64_t>(closedir_state.gpr[3]) == 0,
+          "cellFsClosedir ok");
+    closedir_state.gpr[3] = dir_fd;
+    if (closedir_stub)
+        closedir_stub->call(kernel, closedir_state, memory);
+    check(static_cast<std::uint32_t>(closedir_state.gpr[3]) ==
+              0x8001002au,
+          "cellFsClosedir again ebadf");
+
+    // sceNp2Term(void): identified by recomputing the
+    // documented NID hash; NP teardown counterpart of
+    // sceNp2Init, recorded only.
+    PpuState np_term;
+    const auto* np_term_stub =
+        guest::services::find_service_stub(0x10860);
+    check(np_term_stub != nullptr, "np2 term stub bound");
+    np_term.lr = 0x5000;
+    if (np_term_stub) np_term_stub->call(kernel, np_term, memory);
+    check(static_cast<std::int64_t>(np_term.gpr[3]) == 0,
+          "sceNp2Term ok");
+
+    // sys_process_exit(exitcode): identified by
+    // recomputing the documented NID hash; void and does
+    // not return, so lr is cleared and the code recorded.
+    PpuState proc_exit;
+    const auto* proc_exit_stub =
+        guest::services::find_service_stub(0x10740);
+    check(proc_exit_stub != nullptr, "process exit stub bound");
+    proc_exit.gpr[3] = 0;
+    proc_exit.lr = 0x5000;
+    if (proc_exit_stub)
+        proc_exit_stub->call(kernel, proc_exit, memory);
+    check(proc_exit.pc == 0, "sys_process_exit does not return");
+
+
     PpuState unknown;
     unknown.gpr[11] = 4242;
     guest::services::handle_syscall(kernel, unknown, memory);
@@ -1582,11 +1811,11 @@ class BootServicesTest(unittest.TestCase):
     def test_boot_services_synthetic(self):
         imports = [{
             "library": "sysPrxForUser",
-            "num_func": 9,
+            "num_func": 12,
             "func_nids": [0x744680A2, 0x2F85C0EF, 0x8461E528,
-                          0x1573DC3F, 0x1BC200F4, 0x350D454E, 0x24A1EA07, 0xAFF080A4, 0xC3476D0C],
+                          0x1573DC3F, 0x1BC200F4, 0x350D454E, 0x24A1EA07, 0xAFF080A4, 0xC3476D0C, 0x2C847572, 0x96328741, 0xE6F2C1E7],
             "func_entries": [0x10100, 0x10120, 0x10140, 0x10160,
-                             0x10180, 0x101A0, 0x10200, 0x10220, 0x10280],
+                             0x10180, 0x101A0, 0x10200, 0x10220, 0x10280, 0x10700, 0x10720, 0x10740],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
@@ -1633,9 +1862,9 @@ class BootServicesTest(unittest.TestCase):
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "sys_fs",
-            "num_func": 2,
-            "func_nids": [0x7DE6DCED, 0x718BF5F8],
-            "func_entries": [0x104C0, 0x104E0],
+            "num_func": 8,
+            "func_nids": [0x7DE6DCED, 0x718BF5F8, 0xB1840B53, 0xBA901FE6, 0x3F61245C, 0x5C74903D, 0xFF42DCC3, 0x2CB51F0D],
+            "func_entries": [0x104C0, 0x104E0, 0x10780, 0x107A0, 0x107C0, 0x107E0, 0x10800, 0x10820],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
@@ -1647,23 +1876,23 @@ class BootServicesTest(unittest.TestCase):
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "sceNp2",
-            "num_func": 1,
-            "func_nids": [0x41251F74],
-            "func_entries": [0x106C0],
+            "num_func": 2,
+            "func_nids": [0x41251F74, 0xAADB7C12],
+            "func_entries": [0x106C0, 0x10860],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "sceNp",
-            "num_func": 1,
-            "func_nids": [0xE7DCD3B4],
-            "func_entries": [0x106E0],
+            "num_func": 2,
+            "func_nids": [0xE7DCD3B4, 0xAD218FAF],
+            "func_entries": [0x106E0, 0x10840],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "cellGame",
-            "num_func": 5,
-            "func_nids": [0xF52639EA, 0x3A5D726A, 0xB7A45CAF, 0x70ACEC67, 0xDB9819F3],
-            "func_entries": [0x103E0, 0x10420, 0x10440, 0x10460, 0x10480],
+            "num_func": 6,
+            "func_nids": [0xF52639EA, 0x3A5D726A, 0xB7A45CAF, 0x70ACEC67, 0xDB9819F3, 0xB0A1F8C6],
+            "func_entries": [0x103E0, 0x10420, 0x10440, 0x10460, 0x10480, 0x10760],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }]

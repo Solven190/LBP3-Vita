@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 
 namespace lbp3::guest::services {
@@ -15,6 +16,8 @@ constexpr int kCellEnomem = static_cast<int>(0x80010004u);
 constexpr int kCellEdeadlk = static_cast<int>(0x80010008u);
 constexpr int kCellEperm = static_cast<int>(0x80010009u);
 constexpr int kCellEnoent = static_cast<int>(0x80010006u);
+constexpr int kCellEexist = static_cast<int>(0x80010014u);
+constexpr int kCellEbadf = static_cast<int>(0x8001002au);
 
 // PowerPC64 TLS ABI: the thread pointer r13 sits 0x7000 past the
 // start of the thread control block.
@@ -291,6 +294,33 @@ std::int64_t sys_ppu_thread_get_id(PpuState& state,
     return kCellOk;
 }
 
+// Reads a NUL-terminated guest path (at most 1024 bytes)
+// and maps it under the data root the way cellFsOpen does:
+// a leading slash is stripped and any parent-directory
+// component escapes the root. Nothing on a null,
+// unterminated, empty or escaping path.
+std::optional<std::string> read_guest_path(GuestMemory& memory,
+                                           std::uint64_t address) {
+    if (address == 0 || address >= memory.capacity())
+        return std::nullopt;
+    std::string path;
+    for (std::uint64_t i = 0; i < 1024; ++i) {
+        const auto byte = guest_load(memory, address + i, 1);
+        if (!byte.has_value())
+            return std::nullopt;
+        if (*byte == 0)
+            break;
+        path.push_back(static_cast<char>(*byte));
+        if (i == 1023)
+            return std::nullopt;
+    }
+    if (!path.empty() && path.front() == '/')
+        path.erase(path.begin());
+    if (path.empty() || path.find("..") != std::string::npos)
+        return std::nullopt;
+    return path;
+}
+
 } // namespace
 
 void register_boot_services(Kernel& kernel) {
@@ -547,13 +577,28 @@ void register_boot_services(Kernel& kernel) {
         [](PpuState& state, GuestMemory& memory) {
             // cellGameContentPermit(content_info_path,
             // usrdir_path): identified by recomputing the
-            // documented NID hash. Paths are not known here,
-            // so empty strings are written; file services
-            // serve the game's own data by name.
-            for (int i = 3; i <= 4; ++i) {
-                if (state.gpr[i] >= memory.capacity())
+            // documented NID hash. This runtime boots a
+            // disc game (cellGameBootCheck reports disc
+            // type 2), so the documented disc paths are
+            // written, per the public ps3recomp cellGame
+            // implementation (MIT, reference only): empty
+            // paths sent the guest hunting for its data at
+            // the filesystem root. File services map the
+            // paths under the data root by name.
+            const char* paths[2] = {"/dev_bdvd/PS3_GAME",
+                                    "/dev_bdvd/PS3_GAME/USRDIR"};
+            for (int i = 0; i < 2; ++i) {
+                const std::uint64_t out = state.gpr[3 + i];
+                const std::size_t length =
+                    std::strlen(paths[i]) + 1;
+                if (out == 0 || out > memory.capacity() ||
+                    length > memory.capacity() - out)
                     return kCellEinval;
-                guest_store(memory, state.gpr[i], 0, 1);
+                for (std::size_t j = 0; j < length; ++j)
+                    guest_store(memory, out + j,
+                                static_cast<std::uint8_t>(
+                                    paths[i][j]),
+                                1);
             }
             return kCellOk;
         });
@@ -1096,6 +1141,196 @@ void register_boot_services(Kernel& kernel) {
             kernel.set_np_manager_callback(state.gpr[3],
                                            state.gpr[4]);
             return kCellOk;
+        });
+
+    for (const char* key :
+         {"sysPrxForUser:0x2c847572",
+          "sysPrxForUser:0x96328741"}) {
+        kernel.register_guest_service(
+            key, [&kernel](PpuState& state, GuestMemory& memory) {
+                // _sys_process_atexitspawn /
+                // _sys_process_at_Exitspawn(handler):
+                // identified by recomputing the documented
+                // NID hash. The handler descriptor is
+                // recorded; no exit delivery runs yet. A
+                // null or out-of-range handler is einval.
+                if (state.gpr[3] == 0 ||
+                    state.gpr[3] >= memory.capacity())
+                    return kCellEinval;
+                kernel.register_atexit_handler(state.gpr[3]);
+                return kCellOk;
+            });
+    }
+    kernel.register_guest_service(
+        "cellGame:0xb0a1f8c6",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellGameContentErrorDialog(type,
+            // errNeedSizeKB, dirName): identified by
+            // recomputing the documented NID hash;
+            // signature from the public ps3recomp cellGame
+            // header (MIT, reference only). The request is
+            // recorded and ok returned; no dialog is shown
+            // yet, and a null dirName is accepted.
+            kernel.record_content_error_dialog(state.gpr[3]);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_fs:0xb1840b53",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellFsSdataOpen(path, flags, fd, arg, size):
+            // identified by recomputing the documented NID
+            // hash; same shape as cellFsOpen and read-only
+            // only. The file is opened through the data
+            // root like cellFsOpen; no SDATA unpacking is
+            // claimed yet, so a packed file would be served
+            // as stored. Missing is CELL_ENOENT.
+            const std::uint64_t fd_addr = state.gpr[5];
+            if (state.gpr[4] != 0 || fd_addr == 0 ||
+                fd_addr > memory.capacity() ||
+                4 > memory.capacity() - fd_addr)
+                return kCellEinval;
+            const auto path =
+                read_guest_path(memory, state.gpr[3]);
+            if (!path.has_value())
+                return kCellEinval;
+            auto contents = kernel.read_guest_file(*path);
+            if (!contents.has_value())
+                return kCellEnoent;
+            const std::uint32_t fd = kernel.register_guest_file(
+                {*path, state.gpr[4], std::move(*contents), 0});
+            if (!guest_store(memory, fd_addr, fd, 4)) {
+                kernel.erase_guest_file(fd);
+                return kCellEinval;
+            }
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_fs:0x2cb51f0d",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellFsClose(fd): identified by recomputing
+            // the documented NID hash. An unknown
+            // descriptor is CELL_EBADF.
+            if (!kernel.erase_guest_file(
+                    static_cast<std::uint32_t>(state.gpr[3])))
+                return kCellEbadf;
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sceNp:0xad218faf",
+        [](PpuState& state, GuestMemory& memory) {
+            // sceNpDrmIsAvailable(klicensee, path):
+            // identified by recomputing the documented NID
+            // hash; signature from the public ps3recomp
+            // sceNp header (MIT, reference only), where
+            // availability is ok for the title's own data.
+            // The licence bytes are never read or recorded
+            // and no decryption is claimed. Null or
+            // out-of-range arguments are einval.
+            if (state.gpr[3] == 0 ||
+                state.gpr[3] > memory.capacity() ||
+                16 > memory.capacity() - state.gpr[3] ||
+                state.gpr[4] == 0 ||
+                state.gpr[4] >= memory.capacity())
+                return kCellEinval;
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_fs:0xba901fe6",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellFsMkdir(path, mode): identified by
+            // recomputing the documented NID hash;
+            // signature from the public ps3recomp cellFs
+            // header (MIT, reference only). The directory
+            // is recorded for this session; creating it
+            // again is CELL_EEXIST. Parent existence and
+            // host persistence are not modelled yet.
+            const auto path =
+                read_guest_path(memory, state.gpr[3]);
+            if (!path.has_value())
+                return kCellEinval;
+            if (!kernel.create_guest_directory(*path))
+                return kCellEexist;
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_fs:0x3f61245c",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellFsOpendir(path, fd): identified by
+            // recomputing the documented NID hash;
+            // signature from the public ps3recomp cellFs
+            // header (MIT, reference only). A directory
+            // created this session opens and yields a
+            // handle; anything else is CELL_ENOENT until
+            // the data folder's own directories are
+            // modelled.
+            const std::uint64_t fd_addr = state.gpr[4];
+            if (fd_addr == 0 || fd_addr > memory.capacity() ||
+                4 > memory.capacity() - fd_addr)
+                return kCellEinval;
+            const auto path =
+                read_guest_path(memory, state.gpr[3]);
+            if (!path.has_value())
+                return kCellEinval;
+            if (!kernel.guest_directory_exists(*path))
+                return kCellEnoent;
+            const std::uint32_t fd =
+                kernel.register_guest_directory_handle(*path);
+            if (!guest_store(memory, fd_addr, fd, 4)) {
+                kernel.erase_guest_directory_handle(fd);
+                return kCellEinval;
+            }
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_fs:0x5c74903d",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellFsReaddir(fd, entry, nread): identified
+            // by recomputing the documented NID hash;
+            // signature from the public ps3recomp cellFs
+            // header (MIT, reference only). A session
+            // directory is empty, so nread is written as
+            // zero (u64); an unknown handle is CELL_EBADF.
+            if (!kernel.guest_directory_handle_exists(
+                    static_cast<std::uint32_t>(state.gpr[3])))
+                return kCellEbadf;
+            if (state.gpr[5] == 0 ||
+                state.gpr[5] > memory.capacity() ||
+                8 > memory.capacity() - state.gpr[5])
+                return kCellEinval;
+            guest_store(memory, state.gpr[5], 0, 8);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_fs:0xff42dcc3",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellFsClosedir(fd): identified by
+            // recomputing the documented NID hash. An
+            // unknown handle is CELL_EBADF.
+            if (!kernel.erase_guest_directory_handle(
+                    static_cast<std::uint32_t>(state.gpr[3])))
+                return kCellEbadf;
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sceNp2:0xaadb7c12",
+        [&kernel](PpuState&, GuestMemory&) {
+            // sceNp2Term(void): identified by recomputing
+            // the documented NID hash; teardown counterpart
+            // of sceNp2Init, recorded only.
+            kernel.set_np_initialized(false);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sysPrxForUser:0xe6f2c1e7",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // sys_process_exit(exitcode): identified by
+            // recomputing the documented NID hash; void
+            // and does not return, so lr is cleared and
+            // the code recorded, as sys_ppu_thread_exit
+            // does for a thread.
+            kernel.set_process_exit_code(state.gpr[3]);
+            state.lr = 0;
+            return static_cast<std::int64_t>(state.gpr[3]);
         });
     kernel.register_guest_service(
         "sysPrxForUser:0x8461e528",

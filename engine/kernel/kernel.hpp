@@ -387,6 +387,58 @@ public:
         return np_manager_callback_;
     }
 
+    // Exit handlers recorded by _sys_process_atexitspawn /
+    // _sys_process_at_Exitspawn: guest handler descriptors.
+    // No exit delivery runs yet.
+    void register_atexit_handler(std::uint64_t handler) {
+        atexit_handlers_.push_back(handler);
+    }
+    std::size_t atexit_handler_count() const {
+        return atexit_handlers_.size();
+    }
+
+    // Content-error dialog requests recorded by
+    // cellGameContentErrorDialog: type of the last request
+    // and how many were made. No dialog is shown yet.
+    void record_content_error_dialog(std::uint64_t type) {
+        content_error_dialog_type_ = type;
+        ++content_error_dialog_count_;
+    }
+    std::uint64_t content_error_dialog_count() const {
+        return content_error_dialog_count_;
+    }
+
+    // Guest directories created by cellFsMkdir in this
+    // session, by guest path. The converted data folder's
+    // own directories are not modelled yet, so opening one
+    // of those is still refused as missing.
+    bool create_guest_directory(const std::string& path) {
+        return guest_directories_.insert(path).second;
+    }
+    bool guest_directory_exists(const std::string& path) const {
+        return guest_directories_.count(path) != 0;
+    }
+    std::uint32_t register_guest_directory_handle(
+        const std::string& path) {
+        const std::uint32_t fd = next_guest_fd_++;
+        guest_directory_handles_[fd] = path;
+        return fd;
+    }
+    bool guest_directory_handle_exists(std::uint32_t fd) const {
+        return guest_directory_handles_.count(fd) != 0;
+    }
+    bool erase_guest_directory_handle(std::uint32_t fd) {
+        return guest_directory_handles_.erase(fd) != 0;
+    }
+
+    // Process exit recorded by sys_process_exit.
+    void set_process_exit_code(std::uint64_t code) {
+        process_exit_code_ = code;
+    }
+    std::optional<std::uint64_t> process_exit_code() const {
+        return process_exit_code_;
+    }
+
     // Debug exception-handler mask recorded by syscall 988.
     void set_exception_handler_mask(std::uint64_t mask) {
         exception_handler_mask_ = mask;
@@ -422,6 +474,13 @@ private:
     std::uint32_t next_guest_thread_id_ = 2;
     GuestThreadRunner guest_thread_runner_;
     std::uint64_t exception_handler_mask_ = 0;
+    std::vector<std::uint64_t> atexit_handlers_;
+    std::uint64_t content_error_dialog_type_ = 0;
+    std::uint64_t content_error_dialog_count_ = 0;
+    std::unordered_set<std::string> guest_directories_;
+    std::unordered_map<std::uint32_t, std::string>
+        guest_directory_handles_;
+    std::optional<std::uint64_t> process_exit_code_;
     std::unordered_map<std::uint32_t, GuestFile> guest_files_;
     std::uint32_t next_guest_fd_ = 3;
     std::optional<GcmContext> gcm_context_;
