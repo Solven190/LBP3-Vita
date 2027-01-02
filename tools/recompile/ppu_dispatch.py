@@ -78,7 +78,11 @@ def lift_program(words, base, entry_points, dispatch_name="dispatch",
             owners.setdefault(address, []).append(func)
     chunk_list = list(program.chunks)
     for index, chunk in enumerate(chunk_list):
-        funcs = owners[chunk]
+        funcs = owners.get(chunk)
+        if not funcs:
+            raise ValueError(
+                f"chunk {chunk:#x} is reachable in no discovered "
+                "function; ownership is not guessed")
         run_end = chunk
         for func in funcs:
             end = chunk

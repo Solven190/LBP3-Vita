@@ -64,7 +64,27 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   instruction or an out-of-arena address becomes a named trap.
 - `ppu_functions.py` — discovers function boundaries from evidence
   only: known entry points and direct call targets seed functions,
-  and each extent is the instructions reachable from its seed. A
+  and each extent is the instructions reachable from its seed.
+  Function descriptors (OPD pairs) scanned in data seed soft
+  functions: nothing proves them reachable, so one that cannot be
+  discovered cleanly is refused by name in `refused_data_seeds`
+  instead of failing discovery, while a function a proven
+  function calls is proven and fails hard. A soft function's
+  direct callee is seeded soft itself, recursively and only for
+  direct call targets, under the same refusal rule;
+  `soft_callee_limit` caps how many addresses are seeded that
+  way (the cap is spent ranked by distinct soft-caller count,
+  most first, address breaking ties, so the lowest-ranked are
+  refused by name past the cap with their caller count; the
+  pipeline defaults to
+  at most one soft-callee seed per descriptor seed), and each
+  address is seeded soft at most once, so the closure
+  terminates on call cycles. Execution-profile seeds
+  (`profile_seeds`, addresses a prior run demonstrably reached,
+  supplied as input data and never hardcoded) are stronger
+  evidence than soft ranking: seeded proven-reachable with no
+  descriptor needed, overriding soft refusal or the limit, and
+  hard-failing discovery if undiscoverable. A
   non-link branch to another seed is a tail call, recorded in
   `tail_calls` without merging the target into the caller; two
   functions branching to one target make that convergence point a
@@ -124,7 +144,9 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   The result carries the loaded image beside the source, so a
   caller maps the image into guest memory at the load base and
   runs the dispatcher against it. The command line form writes
-  the generated source only on success.
+  the generated source only on success, and accepts
+  `--profile-seeds FILE` (one reached address per line) as
+  execution-profile input data.
 
 - `spu_decode.py` / `spu_lift.py` — an SPU core: immediate loads
   (`il`, `ila`, `ilh` into every halfword, `ilhu`/`iohl`

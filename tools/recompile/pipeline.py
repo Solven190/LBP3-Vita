@@ -4,8 +4,26 @@ Stages, in order, each feeding the next and none skipping a
 failure: load (analyze, place segments in a bounded image, apply
 SCE relocations), imports (PRX import tables become named service
 stubs, entries rebased to the load base), discover (function
-boundaries from the entry point, evidence only, import entries
-external), lift (generated C++ chunks plus the pc dispatcher,
+boundaries from the entry point and from function descriptors
+scanned in data segments, evidence only, import entries
+external; a descriptor seed that cannot be discovered cleanly
+is refused by name in the result, not fatal, and a soft
+function's direct callee is seeded soft itself under the same
+refusal rule, bounded by soft_callee_limit; by default at most
+one soft-callee seed per descriptor seed, so soft evidence
+cannot seed the whole program, the bound is spent on the
+callees the most distinct soft callers name (address only
+breaking ties), and callees past the bound are
+refused by name in the result; execution-profile seeds --
+addresses a prior run demonstrably reached, supplied as input
+data, never hardcoded -- are seeded proven-reachable instead,
+override soft refusal or the limit, and hard-fail discovery
+if undiscoverable; profile seeding is monotonic under the
+limit, profile-proven functions and their direct-callee
+closure exempt from (additive to) it and the budget counting
+only soft-only admissions, so adding profile seeds never
+removes a previously admitted soft function), lift
+(generated C++ chunks plus the pc dispatcher,
 which routes pc at an import entry to its stub). A failure stops
 the pipeline at its stage, named by
 stage and reason, with no generated source; unknown relocations,
@@ -28,7 +46,8 @@ import analyze_elf  # noqa: E402
 import load_image  # noqa: E402
 import service_stubs  # noqa: E402
 from ppu_dispatch import lift_program  # noqa: E402
-from ppu_functions import DiscoveryError, discover_functions  # noqa: E402
+from ppu_functions import (DiscoveryError, discover_functions,  # noqa: E402
+                           scan_data_descriptors)
 
 
 def _rebase_imports(imports, segments):
@@ -61,12 +80,31 @@ def _rebase_imports(imports, segments):
     return rebased, errors
 
 
-def run_pipeline(data, capacity, base=None):
+def read_profile_seeds(path):
+    """Read execution-profile seed addresses from a text file.
+
+    One address per line (hex with 0x or decimal), blank lines
+    and #-comments ignored. The file is input data from a prior
+    run; no address is ever baked into the pipeline itself.
+    """
+    seeds = []
+    with open(path) as f:
+        for line in f:
+            text = line.split("#", 1)[0].strip()
+            if text:
+                seeds.append(int(text, 0))
+    return seeds
+
+
+def run_pipeline(data, capacity, base=None, soft_callee_limit=None,
+                 profile_seeds=()):
     """Return a result dict; source is C++ text only on success."""
     result = {"stage": "load", "errors": [], "base": base,
               "entry": None, "toc": None, "entry_descriptor": False,
               "applied": 0, "image": None,
               "functions": [], "chunks": [], "source": None,
+              "data_seeds": 0, "refused_data_seeds": [],
+              "soft_callee_seeds": 0, "profile_seeds": 0,
               "imports": [], "unsupported_imports": [],
               "dispatch_needs_kernel": False}
 
@@ -150,16 +188,42 @@ def run_pipeline(data, capacity, base=None):
     image = loaded["image"]
     padded = image + bytes(-len(image) % 4)
     words = list(struct.unpack(f">{len(padded) // 4}I", padded))
+    # Indirect call targets are named only by their descriptors
+    # in data. Scan the initialized part of every non-executable
+    # segment for descriptor pairs whose code lands in an
+    # executable segment and whose TOC matches the known TOC;
+    # stored words may name vaddrs or load addresses.
+    exec_ranges = [(s["load_addr"], s["load_addr"] + s["filesz"])
+                   for s in segments if "x" in s["flags"]]
+    data_ranges = [(s["load_addr"], s["load_addr"] + s["filesz"])
+                   for s in segments if "x" not in s["flags"]]
+    data_seeds = scan_data_descriptors(
+        words, loaded["base"], exec_ranges, data_ranges,
+        toc=result["toc"], rebase=rebase)
+    result["data_seeds"] = len(data_seeds)
+    if soft_callee_limit is None:
+        # Bounded by default: at most one soft-callee seed per
+        # descriptor seed. The unbounded closure seeds several
+        # times the descriptor count and discovers most of the
+        # program on descriptor evidence alone; callees past
+        # the bound are refused by name, never silently dropped.
+        soft_callee_limit = len(data_seeds)
     try:
         program = discover_functions(
             words, loaded["base"], [result["entry"]],
             external_entries=[b["entry"]
-                              for b in result["imports"]])
+                              for b in result["imports"]],
+            data_seeds=data_seeds,
+            soft_callee_limit=soft_callee_limit,
+            profile_seeds=profile_seeds)
     except DiscoveryError as error:
         result["errors"] = [str(error)]
         return result
     result["functions"] = [(f.start, f.end) for f in program.functions]
     result["chunks"] = list(program.chunks)
+    result["refused_data_seeds"] = list(program.refused_data_seeds)
+    result["soft_callee_seeds"] = len(program.soft_callee_seeds)
+    result["profile_seeds"] = len(program.profile_seeds)
 
     result["stage"] = "lift"
     try:
@@ -180,6 +244,7 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     capacity = None
     base = None
+    profile_seeds = []
     positional = []
     index = 0
     while index < len(argv):
@@ -191,16 +256,21 @@ def main(argv=None):
             else:
                 base = value
             index += 2
+        elif arg == "--profile-seeds" and index + 1 < len(argv):
+            profile_seeds = read_profile_seeds(argv[index + 1])
+            index += 2
         else:
             positional.append(arg)
             index += 1
     if len(positional) != 2 or capacity is None:
         print("usage: pipeline.py INPUT.elf OUTPUT.cpp "
-              "--capacity BYTES [--base ADDRESS]", file=sys.stderr)
+              "--capacity BYTES [--base ADDRESS] "
+              "[--profile-seeds FILE]", file=sys.stderr)
         return 2
     with open(positional[0], "rb") as f:
         data = f.read()
-    result = run_pipeline(data, capacity, base=base)
+    result = run_pipeline(data, capacity, base=base,
+                          profile_seeds=profile_seeds)
     if result["errors"]:
         for error in result["errors"]:
             print(f"stage={result['stage']} error: {error}",
