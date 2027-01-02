@@ -3,8 +3,9 @@
 Covers sys_initialize_tls, sys_lwmutex_create, sys_lwmutex_lock, sys_lwmutex_unlock
 and sys_time_get_system_time (sysPrxForUser, identified by the
 documented NID hash), syscall 988 through the lifted sc
-instruction, syscall 324 sys_memory_container_create (PSL1GHT
-sys/memory.h prototype), and named refusal of unknown
+instruction, syscall 324 sys_memory_container_create and syscall 348
+sys_memory_allocate (PSL1GHT sys/memory.h prototypes), and
+named refusal of unknown
 syscalls.
 No game files: all guest memory here is synthetic.
 """
@@ -425,6 +426,63 @@ int main() {
     check(static_cast<std::uint32_t>(alloc_bad.gpr[3]) ==
               0x80010002u,
           "allocate unknown container einval");
+
+
+    // Syscall 348: sys_memory_allocate(size, flags, alloc_addr*).
+    // Flags 0x400 is SYS_MEMORY_PAGE_SIZE_1M: the block is
+    // 1 MiB aligned and its address written as a u32. A second
+    // allocation does not overlap the first. Zero size, unknown
+    // flag bits and an oversize request are named errors.
+    PpuState mem_alloc;
+    mem_alloc.gpr[11] = 348;
+    mem_alloc.gpr[3] = 0x10000;
+    mem_alloc.gpr[4] = 0x400;
+    mem_alloc.gpr[5] = 0x26018;
+    guest::services::handle_syscall(kernel, mem_alloc, memory);
+    check(static_cast<std::int64_t>(mem_alloc.gpr[3]) == 0,
+          "memory allocate ok");
+    const std::uint64_t mem_addr =
+        guest_load(memory, 0x26018, 4).value_or(0);
+    check(mem_addr != 0 && mem_addr % 0x100000 == 0,
+          "memory allocate address 1m aligned");
+    PpuState mem_alloc2;
+    mem_alloc2.gpr[11] = 348;
+    mem_alloc2.gpr[3] = 0x10000;
+    mem_alloc2.gpr[4] = 0x200;
+    mem_alloc2.gpr[5] = 0x2601c;
+    guest::services::handle_syscall(kernel, mem_alloc2, memory);
+    const std::uint64_t mem_addr2 =
+        guest_load(memory, 0x2601c, 4).value_or(0);
+    check(static_cast<std::int64_t>(mem_alloc2.gpr[3]) == 0 &&
+              mem_addr2 >= mem_addr + 0x10000,
+          "memory allocate second block after first");
+    PpuState mem_bad;
+    mem_bad.gpr[11] = 348;
+    mem_bad.gpr[3] = 0;
+    mem_bad.gpr[4] = 0x400;
+    mem_bad.gpr[5] = 0x26018;
+    guest::services::handle_syscall(kernel, mem_bad, memory);
+    check(static_cast<std::uint32_t>(mem_bad.gpr[3]) ==
+              0x80010002u,
+          "memory allocate zero size einval");
+    PpuState mem_flag;
+    mem_flag.gpr[11] = 348;
+    mem_flag.gpr[3] = 0x10000;
+    mem_flag.gpr[4] = 0x10000000;
+    mem_flag.gpr[5] = 0x26018;
+    guest::services::handle_syscall(kernel, mem_flag, memory);
+    check(static_cast<std::uint32_t>(mem_flag.gpr[3]) ==
+              0x80010002u,
+          "memory allocate unknown flags einval");
+    PpuState mem_huge;
+    mem_huge.gpr[11] = 348;
+    mem_huge.gpr[3] = 0x40000000;
+    mem_huge.gpr[4] = 0x400;
+    mem_huge.gpr[5] = 0x26018;
+    guest::services::handle_syscall(kernel, mem_huge, memory);
+    check(static_cast<std::uint32_t>(mem_huge.gpr[3]) ==
+              0x80010004u,
+          "memory allocate oversize enomem");
 
     PpuState unknown;
     unknown.gpr[11] = 4242;

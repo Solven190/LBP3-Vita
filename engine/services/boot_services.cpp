@@ -338,6 +338,41 @@ void handle_syscall(Kernel& kernel, PpuState& state, GuestMemory& memory) {
         state.gpr[3] = kCellOk;
         return;
     }
+    if (number == 348) {
+        // sys_memory_allocate(size, flags, alloc_addr*): the
+        // PSL1GHT sys/memory.h prototype sysMemoryAllocate(size_t,
+        // u64, sys_mem_addr_t*) is lv2syscall3(348, ...). Flags
+        // carry the page size (SYS_MEMORY_PAGE_SIZE_64K 0x200,
+        // _1M 0x400) plus the documented access-right and
+        // protection bits, as in syscall 350; the block is
+        // reserved in guest memory at page alignment and its
+        // address written through the out-pointer as a u32.
+        const std::uint64_t size = state.gpr[3];
+        const std::uint64_t flags = state.gpr[4];
+        const std::uint64_t out = state.gpr[5];
+        constexpr std::uint64_t kKnownFlags =
+            0xfu | 0xf0u | 0x200u | 0x400u | 0x40000u | 0x80000u;
+        const std::uint64_t alignment =
+            (flags & 0x400u) ? 0x100000u : 0x10000u;
+        if (size == 0 || (flags & ~kKnownFlags) != 0 ||
+            out > memory.capacity() ||
+            4 > memory.capacity() - out) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEinval));
+            return;
+        }
+        const auto block = memory.allocate(
+            static_cast<std::size_t>(size),
+            static_cast<std::size_t>(alignment));
+        if (!block.has_value()) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEnomem));
+            return;
+        }
+        guest_store(memory, out, *block, 4);
+        state.gpr[3] = kCellOk;
+        return;
+    }
     if (number == 350) {
         // sys_memory_allocate_from_container(size, container,
         // flags, alloc_addr*): the PSL1GHT sys/memory.h
