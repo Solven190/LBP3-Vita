@@ -1400,6 +1400,22 @@ void handle_syscall(Kernel& kernel, PpuState& state, GuestMemory& memory) {
         state.gpr[3] = kCellOk;
         return;
     }
+    if (number == 47) {
+        // sys_ppu_thread_set_priority(thread_id, priority):
+        // documented on the PS3 Developer wiki LV2 syscall table.
+        // Priorities run 0..3071; the value is recorded on the
+        // guest thread. Cooperative scheduling order is unchanged.
+        Kernel::GuestThread* thread = kernel.find_guest_thread(
+            static_cast<std::uint32_t>(state.gpr[3]));
+        if (thread == nullptr || state.gpr[4] > 3071) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEinval));
+            return;
+        }
+        thread->priority = static_cast<std::uint32_t>(state.gpr[4]);
+        state.gpr[3] = kCellOk;
+        return;
+    }
     if (number == 44) {
         // sys_ppu_thread_join(thread_id, vptr): documented on
         // the PS3 Developer wiki LV2 syscall table. Pending

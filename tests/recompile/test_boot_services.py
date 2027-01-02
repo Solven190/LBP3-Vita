@@ -1802,6 +1802,27 @@ int main() {
           "unknown syscall named");
 
     std::printf(failures ? "FAILURES %d\n" : "ALL OK\n", failures);
+    // Syscall 47: sys_ppu_thread_set_priority(thread_id, priority)
+    // records the priority on a known guest thread; unknown thread
+    // or out-of-range priority is einval.
+    const std::uint32_t prio_tid = kernel.create_guest_thread(PpuState{});
+    PpuState prio;
+    prio.gpr[11] = 47;
+    prio.gpr[3] = prio_tid;
+    prio.gpr[4] = 1000;
+    guest::services::handle_syscall(kernel, prio, memory);
+    check(static_cast<std::int64_t>(prio.gpr[3]) == 0, "syscall 47 ok");
+    check(!prio.trapped, "syscall 47 no trap");
+    check(kernel.find_guest_thread(prio_tid)->priority == 1000,
+          "syscall 47 priority recorded");
+    PpuState prio_bad;
+    prio_bad.gpr[11] = 47;
+    prio_bad.gpr[3] = 0xffffff;
+    prio_bad.gpr[4] = 1000;
+    guest::services::handle_syscall(kernel, prio_bad, memory);
+    check(static_cast<std::uint32_t>(prio_bad.gpr[3]) == 0x80010002u,
+          "syscall 47 unknown thread einval");
+
     return failures ? 1 : 0;
 }
 """

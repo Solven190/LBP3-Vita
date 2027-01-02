@@ -178,6 +178,7 @@ public:
         bool finished = false;
         bool running = false;
         std::uint64_t exit_code = 0;
+        std::uint32_t priority = 0;
     };
     using GuestThreadRunner =
         std::function<void(GuestThread&, GuestMemory&,
