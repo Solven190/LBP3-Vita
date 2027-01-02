@@ -7,7 +7,8 @@ followed, because their target is a runtime value. A non-link branch
 to another seed is a tail call and does not merge that function into
 the caller. When two different functions branch to the same non-seed
 target, that convergence point is a shared tail and becomes a seed of
-its own. A jump table is recognised only from its full documented
+its own. Falling through into another seed is a tail call to it, not
+a merge: an entry point may fall into the next function. A jump table is recognised only from its full documented
 pattern (bounds check, constant table base, scaled index, table
 load, indirect branch through CTR); its entries then become labels
 with the table as evidence. Discovery repeats until the seed set
@@ -16,14 +17,32 @@ Import entries given as external are never decoded or merged: a
 branch to one is recorded in import_targets, a call resumes after
 it, and the dispatcher routes pc to the named service stub. An
 import entry overlapping discovered code is a named error.
-Nothing else is guessed:
-an out-of-range or misaligned target, an unknown instruction, code
-falling off the image end, and overlapping functions are all named
-errors.
+A function's extent is only the span of its reachable set: a cold
+block may sit after other functions, and a branch into another
+function's middle shares its tail. Neither is guessed ownership;
+chunks are deduplicated by address and lifted to the next chunk
+boundary, so shared instructions exist once. Nothing else is
+guessed: an out-of-range or misaligned target, an unknown
+instruction, and code falling off the image end are named errors.
 """
 from dataclasses import dataclass
 
-from ppu_decode import UnknownInstruction, decode
+from ppu_decode import UnknownInstruction
+from ppu_decode import decode as _decode_uncached
+
+# Discovery re-walks every function on each fixed-point pass, so
+# decoded instructions are cached by word and address. The cache
+# is bounded by the image being discovered.
+_decode_cache = {}
+
+
+def decode(word, address):
+    key = (word, address)
+    instr = _decode_cache.get(key)
+    if instr is None:
+        instr = _decode_uncached(word, address)
+        _decode_cache[key] = instr
+    return instr
 
 
 class DiscoveryError(Exception):
@@ -196,14 +215,25 @@ def _discover_once(words, base, end, seeds, external=frozenset()):
                 table = _jump_table_at(words, base, end, address)
                 if table is not None:
                     jump_tables[address] = table
-                    labels.update(table.targets)
-                    stack.extend(table.targets)
+                    for target in table.targets:
+                        if target in seeds and target != seed:
+                            tails.add(target)
+                        else:
+                            labels.add(target)
+                            stack.append(target)
             fallthrough = address + 4
 
             def push_fallthrough():
                 if fallthrough >= end:
                     raise DiscoveryError(
                         address, "execution falls off the image end")
+                if fallthrough in seeds and fallthrough != seed:
+                    # Falling into another known function is a
+                    # tail call to it, not a merge of the two.
+                    tails.add(fallthrough)
+                    branch_sources.setdefault(
+                        fallthrough, set()).add(seed)
+                    return
                 stack.append(fallthrough)
 
             if m in ("b", "bl", "bc"):
@@ -329,13 +359,6 @@ def discover_functions(words, base, entry_points,
                 f"[0x{func.start:08x}, 0x{func.end:08x}); ownership "
                 "is not guessed")
     functions.sort(key=lambda f: f.start)
-    for first, second in zip(functions, functions[1:]):
-        if second.start < first.end:
-            raise DiscoveryError(
-                second.seed,
-                f"function [0x{second.start:08x}, 0x{second.end:08x}) "
-                f"overlaps [0x{first.start:08x}, 0x{first.end:08x}); "
-                "shared code ownership is not guessed")
     chunks = set()
     for func in functions:
         chunks.add(func.seed)

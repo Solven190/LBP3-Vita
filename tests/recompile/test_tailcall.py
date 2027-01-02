@@ -179,17 +179,83 @@ class TailCallTests(unittest.TestCase):
         got = self.compare(words, BASE, [BASE])
         self.assertEqual(int(got["gpr4"]), 3)
 
-    def test_branch_into_middle_is_named_overlap(self):
+    def test_fallthrough_into_known_function_is_tail_call(self):
+        # An entry that falls through into the next function,
+        # which is also called directly: the fallthrough is a
+        # tail call, the functions do not merge or overlap.
         words = [
-            b_insn(12),            # branch into helper's middle
+            mflr(6),               # 0 main
+            d(14, 3, 0, 40),
+            b_insn(16, lk=1),      # call entry at index 6
+            b_insn(24, lk=1),      # call helper at index 9
+            mtlr(6),
             BLR,
-            d(14, 3, 3, 1),        # helper entry at index 2
-            d(14, 3, 3, 1),
+            d(14, 3, 3, 1),        # 6 entry, falls through
+            NOP,
+            NOP,
+            d(14, 3, 3, 1),        # 9 helper
             BLR,
         ]
-        with self.assertRaises(DiscoveryError) as ctx:
-            discover_functions(words, BASE, [BASE, BASE + 8])
-        self.assertIn("overlaps", str(ctx.exception))
+        program = discover_functions(words, BASE, [BASE])
+        self.assertEqual(
+            [(f.start, f.end) for f in program.functions],
+            [(BASE, BASE + 24), (BASE + 24, BASE + 36),
+             (BASE + 36, BASE + 44)])
+        entry = program.functions[1]
+        self.assertEqual(entry.tail_calls, frozenset({BASE + 36}))
+        got = self.compare(words, BASE, [BASE])
+        self.assertEqual(int(got["gpr3"]), 43)
+
+    def test_branch_into_middle_shares_tail_chunk(self):
+        # A branch into another function's middle is an alternate
+        # entry to its tail: the shared instructions form one
+        # chunk, dispatched by pc, not duplicated or guessed.
+        words = [
+            mflr(6),               # 0 main
+            d(14, 3, 0, 40),
+            b_insn(16, lk=1),      # call wrapper at index 6
+            mtlr(6),
+            BLR,
+            NOP,
+            b_insn(12),            # 6 wrapper: branch to index 9
+            NOP,
+            d(14, 3, 3, 1),        # 8 helper
+            d(14, 3, 3, 2),        # 9 shared tail
+            BLR,
+        ]
+        program = discover_functions(words, BASE, [BASE, BASE + 32])
+        self.assertIn(BASE + 36, program.chunks)
+        got = self.compare(words, BASE, [BASE, BASE + 32])
+        self.assertEqual(int(got["gpr3"]), 42)
+
+    def test_cold_block_after_other_function(self):
+        # A function's cold block may sit after another function,
+        # so extents overlap in range while reachable sets stay
+        # disjoint. Chunks lift only to the next chunk boundary.
+        words = [
+            mflr(6),               # 0 main
+            d(14, 3, 0, 40),
+            b_insn(28, lk=1),      # call helper at index 9
+            cmpi(3, 42),
+            BEQ(32),               # to cold block at index 12
+            d(14, 3, 3, 1),
+            mtlr(6),               # 6
+            BLR,
+            NOP,
+            d(14, 3, 3, 2),        # 9 helper
+            BLR,
+            NOP,
+            d(14, 3, 3, 3),        # 12 cold block
+            b_insn(-28),           # back to index 6
+        ]
+        program = discover_functions(words, BASE, [BASE])
+        main = next(f for f in program.functions if f.seed == BASE)
+        helper = next(f for f in program.functions
+                      if f.seed == BASE + 36)
+        self.assertLess(helper.start, main.end)
+        self.assertFalse(main.reachable & helper.reachable)
+        got = self.compare(words, BASE, [BASE])
+        self.assertEqual(int(got["gpr3"]), 45)
 
 
 if __name__ == "__main__":

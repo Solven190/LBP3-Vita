@@ -66,16 +66,33 @@ def lift_program(words, base, entry_points, dispatch_name="dispatch",
         out.append(f"// function 0x{func.start:08x}..0x{func.end:08x} "
                    f"({'; '.join(func.evidence)})")
     out.append("")
-    for chunk in program.chunks:
-        func = next((f for f in program.functions if f.seed == chunk),
-                    None) or next(f for f in program.functions
-                                  if chunk in f.reachable)
+    # Each chunk lifts only to the next chunk boundary or the
+    # end of its contiguous reachable run, whichever comes
+    # first, then sets pc there for the dispatcher. Lifting to
+    # the function extent would duplicate every following
+    # function and break on cold blocks after other functions.
+    owners = {}
+    for func in program.functions:
+        for address in func.reachable:
+            owners.setdefault(address, []).append(func)
+    chunk_list = list(program.chunks)
+    for index, chunk in enumerate(chunk_list):
+        funcs = owners[chunk]
+        run_end = chunk
+        for func in funcs:
+            end = chunk
+            while end in func.reachable:
+                end += 4
+            run_end = max(run_end, end)
+        if index + 1 < len(chunk_list):
+            run_end = min(run_end, chunk_list[index + 1])
+        external = frozenset().union(
+            *(f.tail_calls | f.import_targets for f in funcs))
         start = (chunk - base) // 4
-        stop = (func.end - base) // 4
+        stop = (run_end - base) // 4
         out.append(lift_block(
             words[start:stop], chunk, f"chunk_{chunk:x}",
-            standalone=False,
-            external=func.tail_calls | func.import_targets))
+            standalone=False, external=external))
     if imports is not None:
         out += [
             f"void {dispatch_name}(PpuState& s, GuestMemory& memory,",
