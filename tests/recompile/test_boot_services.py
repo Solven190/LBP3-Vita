@@ -311,7 +311,7 @@ int main() {
     if (tid_stub) tid_stub->call(kernel, tid, memory);
     check(static_cast<std::int64_t>(tid.gpr[3]) == 0,
           "thread id returns ok");
-    check(guest_load(memory, 0x26000, 4).value_or(0) != 0,
+    check(guest_load(memory, 0x26000, 8).value_or(0) == 1,
           "thread id written nonzero");
     PpuState tid_bad;
     tid_bad.gpr[3] = 0x7fffffff;
@@ -558,6 +558,450 @@ int main() {
               0x80010004u,
           "memory allocate oversize enomem");
 
+
+    // cellSysutilRegisterCallback(slot, func, userdata) and
+    // cellSysutilCheckCallback(): identified by recomputing the
+    // documented NID hash. Registration records the callback;
+    // check with no pending system event returns ok.
+    PpuState reg_cb;
+    const auto* reg_stub = guest::services::find_service_stub(0x101C0);
+    check(reg_stub != nullptr, "sysutil register stub bound");
+    reg_cb.gpr[3] = 0;
+    reg_cb.gpr[4] = 0x27000;
+    reg_cb.gpr[5] = 0x1234;
+    reg_cb.lr = 0x5000;
+    if (reg_stub) reg_stub->call(kernel, reg_cb, memory);
+    check(static_cast<std::int64_t>(reg_cb.gpr[3]) == 0,
+          "sysutil register callback ok");
+    check(kernel.sysutil_callback_count() == 1,
+          "sysutil callback registered");
+    PpuState reg_bad;
+    reg_bad.gpr[3] = 99;
+    reg_bad.gpr[4] = 0x27000;
+    reg_bad.lr = 0x5000;
+    if (reg_stub) reg_stub->call(kernel, reg_bad, memory);
+    check(static_cast<std::uint32_t>(reg_bad.gpr[3]) ==
+              0x80010002u,
+          "sysutil register bad slot einval");
+    PpuState check_cb;
+    const auto* check_stub =
+        guest::services::find_service_stub(0x101E0);
+    check(check_stub != nullptr, "sysutil check stub bound");
+    check_cb.lr = 0x5000;
+    if (check_stub) check_stub->call(kernel, check_cb, memory);
+    check(static_cast<std::int64_t>(check_cb.gpr[3]) == 0,
+          "sysutil check callback ok");
+
+    // Syscall 141: sys_timer_usleep(usecond_t) returns ok and
+    // does not trap; a zero sleep is immediate.
+    PpuState usleep_state;
+    usleep_state.gpr[11] = 141;
+    usleep_state.gpr[3] = 1000;
+    guest::services::handle_syscall(kernel, usleep_state, memory);
+    check(static_cast<std::int64_t>(usleep_state.gpr[3]) == 0,
+          "syscall 141 usleep ok");
+    check(!usleep_state.trapped, "syscall 141 no trap");
+
+
+    // sys_ppu_thread_create(thread_id*, entry, arg, prio,
+    // stacksize, flags, name): entry is a function descriptor
+    // {code, toc, env}. The thread is recorded pending and runs
+    // cooperatively through the host runner when the main
+    // thread sleeps (syscall 141).
+    guest_store(memory, 0x28000, 0x30000, 4);
+    guest_store(memory, 0x28004, 0x29000, 4);
+    guest_store(memory, 0x28008, 0, 4);
+    PpuState create_thread;
+    const auto* create_stub =
+        guest::services::find_service_stub(0x10200);
+    check(create_stub != nullptr, "thread create stub bound");
+    create_thread.gpr[3] = 0x28020;
+    create_thread.gpr[4] = 0x28000;
+    create_thread.gpr[5] = 0x42;
+    create_thread.gpr[6] = 1000;
+    create_thread.gpr[7] = 0x10000;
+    create_thread.gpr[8] = 0;
+    create_thread.gpr[9] = 0;
+    create_thread.lr = 0x5000;
+    if (create_stub) create_stub->call(kernel, create_thread, memory);
+    check(static_cast<std::int64_t>(create_thread.gpr[3]) == 0,
+          "thread create ok");
+    const std::uint64_t new_id =
+        guest_load(memory, 0x28020, 8).value_or(0);
+    check(new_id != 0 && new_id != 1, "thread create id written");
+    check(kernel.guest_thread_count() == 1,
+          "thread create pending recorded");
+    bool runner_ran = false;
+    kernel.set_guest_thread_runner(
+        [&](Kernel::GuestThread& thread, GuestMemory&,
+            std::uint64_t) {
+            runner_ran = true;
+            check(thread.state.pc == 0x30000,
+                  "thread entry pc from descriptor");
+            check(thread.state.gpr[2] == 0x29000,
+                  "thread toc from descriptor");
+            check(thread.state.gpr[3] == 0x42,
+                  "thread arg passed");
+            check(thread.state.gpr[1] != 0, "thread stack set");
+            check(thread.state.gpr[13] != 0, "thread tls set");
+            thread.finished = true;
+        });
+    PpuState sleep_state;
+    sleep_state.gpr[11] = 141;
+    sleep_state.gpr[3] = 0;
+    guest::services::handle_syscall(kernel, sleep_state, memory);
+    check(runner_ran, "usleep runs pending guest thread");
+
+
+    // sys_ppu_thread_exit(errorcode) in the created thread,
+    // then syscall 44 sys_ppu_thread_join(id, vptr) writes the
+    // exit code as u64 and returns ok.
+    PpuState exit_state;
+    const auto* exit_stub =
+        guest::services::find_service_stub(0x10220);
+    check(exit_stub != nullptr, "thread exit stub bound");
+    exit_state.thread_id = static_cast<std::uint32_t>(new_id);
+    exit_state.gpr[3] = 0x77;
+    exit_state.lr = 0x6000;
+    if (exit_stub) exit_stub->call(kernel, exit_state, memory);
+    check(exit_state.pc == 0, "thread exit does not return");
+    PpuState join_state;
+    join_state.gpr[11] = 44;
+    join_state.gpr[3] = new_id;
+    join_state.gpr[4] = 0x28030;
+    guest::services::handle_syscall(kernel, join_state, memory);
+    check(static_cast<std::int64_t>(join_state.gpr[3]) == 0,
+          "syscall 44 join ok");
+    check(guest_load(memory, 0x28030, 8).value_or(0) == 0x77,
+          "syscall 44 exit code written");
+
+
+    // cellSysmoduleIsLoaded(id) / cellSysmoduleLoadModule(id):
+    // identified by recomputing the documented NID hash. A
+    // module starts unloaded, load records it, and a second
+    // load is ok.
+    PpuState is_loaded;
+    const auto* is_loaded_stub =
+        guest::services::find_service_stub(0x10240);
+    check(is_loaded_stub != nullptr, "sysmodule isloaded stub bound");
+    is_loaded.gpr[3] = 0;
+    is_loaded.lr = 0x5000;
+    if (is_loaded_stub) is_loaded_stub->call(kernel, is_loaded, memory);
+    check(static_cast<std::uint32_t>(is_loaded.gpr[3]) ==
+              0x80012003u,
+          "sysmodule not loaded before load");
+    PpuState load_module;
+    const auto* load_stub =
+        guest::services::find_service_stub(0x10260);
+    check(load_stub != nullptr, "sysmodule load stub bound");
+    load_module.gpr[3] = 0;
+    load_module.lr = 0x5000;
+    if (load_stub) load_stub->call(kernel, load_module, memory);
+    check(static_cast<std::int64_t>(load_module.gpr[3]) == 0,
+          "sysmodule load ok");
+    PpuState is_loaded2;
+    is_loaded2.gpr[3] = 0;
+    is_loaded2.lr = 0x5000;
+    if (is_loaded_stub) is_loaded_stub->call(kernel, is_loaded2, memory);
+    check(static_cast<std::int64_t>(is_loaded2.gpr[3]) == 0,
+          "sysmodule loaded after load");
+
+    // sys_lwmutex_destroy(lwmutex): removes the registry entry;
+    // destroying an unknown mutex is einval.
+    PpuState destroy_mutex;
+    const auto* destroy_stub =
+        guest::services::find_service_stub(0x10280);
+    check(destroy_stub != nullptr, "lwmutex destroy stub bound");
+    destroy_mutex.gpr[3] = 0x22000;
+    destroy_mutex.lr = 0x5000;
+    const std::size_t mutexes_before = kernel.lwmutex_count();
+    if (destroy_stub) destroy_stub->call(kernel, destroy_mutex, memory);
+    check(static_cast<std::int64_t>(destroy_mutex.gpr[3]) == 0,
+          "lwmutex destroy ok");
+    check(kernel.lwmutex_count() == mutexes_before - 1,
+          "lwmutex destroy unregisters");
+    PpuState destroy_again;
+    destroy_again.gpr[3] = 0x22000;
+    destroy_again.lr = 0x5000;
+    if (destroy_stub) destroy_stub->call(kernel, destroy_again, memory);
+    check(static_cast<std::uint32_t>(destroy_again.gpr[3]) ==
+              0x80010002u,
+          "lwmutex destroy unknown einval");
+
+
+    // sys_net_initialize_network_ex(param): identified by
+    // recomputing the documented NID hash. Records the network
+    // stack as initialised and returns ok.
+    PpuState net_init;
+    const auto* net_stub = guest::services::find_service_stub(0x102A0);
+    check(net_stub != nullptr, "sys_net init stub bound");
+    net_init.gpr[3] = 0x28100;
+    net_init.lr = 0x5000;
+    if (net_stub) net_stub->call(kernel, net_init, memory);
+    check(static_cast<std::int64_t>(net_init.gpr[3]) == 0,
+          "sys_net initialize ok");
+    check(kernel.network_initialized(), "sys_net recorded");
+
+
+    // cellNetCtlInit(): identified by recomputing the
+    // documented NID hash; returns ok.
+    PpuState netctl_init;
+    const auto* netctl_stub =
+        guest::services::find_service_stub(0x102C0);
+    check(netctl_stub != nullptr, "cellNetCtl init stub bound");
+    netctl_init.lr = 0x5000;
+    if (netctl_stub) netctl_stub->call(kernel, netctl_init, memory);
+    check(static_cast<std::int64_t>(netctl_init.gpr[3]) == 0,
+          "cellNetCtlInit ok");
+
+
+    // cellNetCtlGetState(state*): identified by recomputing
+    // the documented NID hash. Writes the IP-obtained state
+    // (3) and returns ok.
+    PpuState net_state;
+    const auto* net_state_stub =
+        guest::services::find_service_stub(0x102E0);
+    check(net_state_stub != nullptr, "cellNetCtl state stub bound");
+    guest_store(memory, 0x28110, 0xdead, 4);
+    net_state.gpr[3] = 0x28110;
+    net_state.lr = 0x5000;
+    if (net_state_stub) net_state_stub->call(kernel, net_state, memory);
+    check(static_cast<std::int64_t>(net_state.gpr[3]) == 0,
+          "cellNetCtlGetState ok");
+    check(guest_load(memory, 0x28110, 4).value_or(9) == 3,
+          "cellNetCtlGetState ip obtained");
+
+
+    // cellSysmoduleInitialize(): identified by recomputing
+    // the documented NID hash; returns ok.
+    PpuState sysmodule_init;
+    const auto* sysmodule_init_stub =
+        guest::services::find_service_stub(0x10300);
+    check(sysmodule_init_stub != nullptr,
+          "sysmodule initialize stub bound");
+    sysmodule_init.lr = 0x5000;
+    if (sysmodule_init_stub)
+        sysmodule_init_stub->call(kernel, sysmodule_init, memory);
+    check(static_cast<std::int64_t>(sysmodule_init.gpr[3]) == 0,
+          "cellSysmoduleInitialize ok");
+
+
+    // Semaphore syscalls: 94 post, 92 wait, 93 trywait,
+    // 91 destroy (LV2 table). Create initial 0 max 2.
+    PpuState sem_create;
+    sem_create.gpr[11] = 90;
+    sem_create.gpr[3] = 0x28120;
+    sem_create.gpr[4] = 0x28130;
+    sem_create.gpr[5] = 0;
+    sem_create.gpr[6] = 2;
+    guest_store(memory, 0x28130, 1, 4);
+    guest::services::handle_syscall(kernel, sem_create, memory);
+    const std::uint64_t sem_id =
+        guest_load(memory, 0x28120, 4).value_or(0);
+    check(sem_id != 0, "semaphore created");
+    PpuState sem_try;
+    sem_try.gpr[11] = 93;
+    sem_try.gpr[3] = sem_id;
+    guest::services::handle_syscall(kernel, sem_try, memory);
+    check(sem_try.yielded == false, "trywait does not yield");
+    check(static_cast<std::int64_t>(sem_try.gpr[3]) != 0,
+          "semaphore trywait empty fails");
+    PpuState sem_wait_empty;
+    sem_wait_empty.gpr[11] = 92;
+    sem_wait_empty.gpr[3] = sem_id;
+    guest::services::handle_syscall(kernel, sem_wait_empty, memory);
+    check(sem_wait_empty.yielded, "semaphore wait empty yields");
+    PpuState sem_post;
+    sem_post.gpr[11] = 94;
+    sem_post.gpr[3] = sem_id;
+    sem_post.gpr[4] = 1;
+    guest::services::handle_syscall(kernel, sem_post, memory);
+    check(static_cast<std::int64_t>(sem_post.gpr[3]) == 0,
+          "semaphore post ok");
+    PpuState sem_wait;
+    sem_wait.gpr[11] = 92;
+    sem_wait.gpr[3] = sem_id;
+    sem_wait.gpr[4] = 0;
+    guest::services::handle_syscall(kernel, sem_wait, memory);
+    check(static_cast<std::int64_t>(sem_wait.gpr[3]) == 0,
+          "semaphore wait ok");
+    PpuState sem_destroy;
+    sem_destroy.gpr[11] = 91;
+    sem_destroy.gpr[3] = sem_id;
+    guest::services::handle_syscall(kernel, sem_destroy, memory);
+    check(static_cast<std::int64_t>(sem_destroy.gpr[3]) == 0,
+          "semaphore destroy ok");
+
+
+    // Syscall 872 sys_get_openpsid(ptr): writes a 16-byte id;
+    // this runtime reports a zero id and returns ok.
+    PpuState psid;
+    psid.gpr[11] = 872;
+    psid.gpr[3] = 0x28140;
+    guest_store(memory, 0x28140, 0xdead, 8);
+    guest::services::handle_syscall(kernel, psid, memory);
+    check(static_cast<std::int64_t>(psid.gpr[3]) == 0,
+          "syscall 872 ok");
+    check(guest_load(memory, 0x28140, 8).value_or(9) == 0,
+          "syscall 872 zero id");
+
+
+    // cellUserInfoGetList(list, number, current): identified
+    // by recomputing the documented NID hash. One local user:
+    // number 1, current 0.
+    PpuState user_list;
+    const auto* user_list_stub =
+        guest::services::find_service_stub(0x10320);
+    check(user_list_stub != nullptr, "cellUserInfo stub bound");
+    user_list.gpr[3] = 0x28160;
+    user_list.gpr[4] = 0x28170;
+    user_list.gpr[5] = 0x28174;
+    user_list.lr = 0x5000;
+    if (user_list_stub) user_list_stub->call(kernel, user_list, memory);
+    check(static_cast<std::int64_t>(user_list.gpr[3]) == 0,
+          "cellUserInfoGetList ok");
+    check(guest_load(memory, 0x28170, 4).value_or(9) == 1,
+          "cellUserInfoGetList one user");
+
+
+    // sceNpTrophyInit / sceNpTrophyTerm: identified by
+    // recomputing the documented NID hash; both return ok.
+    for (const std::uint64_t entry : {0x10340ull, 0x10360ull}) {
+        PpuState trophy;
+        const auto* trophy_stub =
+            guest::services::find_service_stub(entry);
+        check(trophy_stub != nullptr, "trophy stub bound");
+        trophy.lr = 0x5000;
+        if (trophy_stub) trophy_stub->call(kernel, trophy, memory);
+        check(static_cast<std::int64_t>(trophy.gpr[3]) == 0,
+              "trophy init/term ok");
+    }
+
+
+    // sceNpTrophyCreateContext(context, comm_id, comm_sign,
+    // options): identified by recomputing the documented NID
+    // hash; writes a nonzero context id and returns ok.
+    PpuState trophy_ctx;
+    const auto* trophy_ctx_stub =
+        guest::services::find_service_stub(0x10380);
+    check(trophy_ctx_stub != nullptr, "trophy context stub bound");
+    trophy_ctx.gpr[3] = 0x28180;
+    trophy_ctx.lr = 0x5000;
+    if (trophy_ctx_stub) trophy_ctx_stub->call(kernel, trophy_ctx, memory);
+    check(static_cast<std::int64_t>(trophy_ctx.gpr[3]) == 0,
+          "trophy create context ok");
+    check(guest_load(memory, 0x28180, 4).value_or(0) != 0,
+          "trophy context id written");
+
+
+    // sceNpTrophyCreateHandle(handle) writes a nonzero handle;
+    // sceNpTrophyDestroyContext(context) returns ok. Both
+    // identified by recomputing the documented NID hash.
+    PpuState trophy_handle;
+    const auto* trophy_handle_stub =
+        guest::services::find_service_stub(0x103A0);
+    check(trophy_handle_stub != nullptr, "trophy handle stub bound");
+    trophy_handle.gpr[3] = 0x28184;
+    trophy_handle.lr = 0x5000;
+    if (trophy_handle_stub)
+        trophy_handle_stub->call(kernel, trophy_handle, memory);
+    check(static_cast<std::int64_t>(trophy_handle.gpr[3]) == 0,
+          "trophy create handle ok");
+    check(guest_load(memory, 0x28184, 4).value_or(0) != 0,
+          "trophy handle written");
+    PpuState trophy_destroy;
+    const auto* trophy_destroy_stub =
+        guest::services::find_service_stub(0x103C0);
+    check(trophy_destroy_stub != nullptr,
+          "trophy destroy stub bound");
+    trophy_destroy.gpr[3] = 1;
+    trophy_destroy.lr = 0x5000;
+    if (trophy_destroy_stub)
+        trophy_destroy_stub->call(kernel, trophy_destroy, memory);
+    check(static_cast<std::int64_t>(trophy_destroy.gpr[3]) == 0,
+          "trophy destroy context ok");
+
+
+    // cellGameBootCheck(type, attributes, dir_name) and
+    // sceNpTrophyDestroyHandle(handle): identified by
+    // recomputing the documented NID hash.
+    PpuState boot_check;
+    const auto* boot_check_stub =
+        guest::services::find_service_stub(0x103E0);
+    check(boot_check_stub != nullptr, "cellGame stub bound");
+    boot_check.gpr[3] = 0x28190;
+    boot_check.gpr[4] = 0x28194;
+    boot_check.gpr[5] = 0x28198;
+    boot_check.lr = 0x5000;
+    if (boot_check_stub) boot_check_stub->call(kernel, boot_check, memory);
+    check(static_cast<std::int64_t>(boot_check.gpr[3]) == 0,
+          "cellGameBootCheck ok");
+    PpuState trophy_dhandle;
+    const auto* trophy_dhandle_stub =
+        guest::services::find_service_stub(0x10400);
+    check(trophy_dhandle_stub != nullptr,
+          "trophy destroy handle stub bound");
+    trophy_dhandle.gpr[3] = 1;
+    trophy_dhandle.lr = 0x5000;
+    if (trophy_dhandle_stub)
+        trophy_dhandle_stub->call(kernel, trophy_dhandle, memory);
+    check(static_cast<std::int64_t>(trophy_dhandle.gpr[3]) == 0,
+          "trophy destroy handle ok");
+
+
+    // cellGameGetParamString(id, buffer, size): identified by
+    // recomputing the documented NID hash; writes an empty
+    // string and returns ok.
+    PpuState param_string;
+    const auto* param_string_stub =
+        guest::services::find_service_stub(0x10420);
+    check(param_string_stub != nullptr, "cellGame param stub bound");
+    guest_store(memory, 0x281A0, 0xdead, 4);
+    param_string.gpr[3] = 100;
+    param_string.gpr[4] = 0x281A0;
+    param_string.gpr[5] = 10;
+    param_string.lr = 0x5000;
+    if (param_string_stub)
+        param_string_stub->call(kernel, param_string, memory);
+    check(static_cast<std::int64_t>(param_string.gpr[3]) == 0,
+          "cellGameGetParamString ok");
+    check(guest_load(memory, 0x281A0, 1).value_or(9) == 0,
+          "cellGameGetParamString empty");
+
+
+    // cellGameGetParamInt(id, value): identified by
+    // recomputing the documented NID hash; writes 0.
+    PpuState param_int;
+    const auto* param_int_stub =
+        guest::services::find_service_stub(0x10440);
+    check(param_int_stub != nullptr, "cellGame param int stub bound");
+    guest_store(memory, 0x281B0, 0xdead, 4);
+    param_int.gpr[3] = 102;
+    param_int.gpr[4] = 0x281B0;
+    param_int.lr = 0x5000;
+    if (param_int_stub) param_int_stub->call(kernel, param_int, memory);
+    check(static_cast<std::int64_t>(param_int.gpr[3]) == 0,
+          "cellGameGetParamInt ok");
+    check(guest_load(memory, 0x281B0, 4).value_or(9) == 0,
+          "cellGameGetParamInt zero");
+
+
+    // cellGameContentPermit(content_info_path, usrdir_path):
+    // identified by recomputing the documented NID hash;
+    // writes empty paths and returns ok.
+    PpuState content_permit;
+    const auto* content_permit_stub =
+        guest::services::find_service_stub(0x10460);
+    check(content_permit_stub != nullptr,
+          "cellGame content permit stub bound");
+    content_permit.gpr[3] = 0x281C0;
+    content_permit.gpr[4] = 0x282C0;
+    content_permit.lr = 0x5000;
+    if (content_permit_stub)
+        content_permit_stub->call(kernel, content_permit, memory);
+    check(static_cast<std::int64_t>(content_permit.gpr[3]) == 0,
+          "cellGameContentPermit ok");
+
     PpuState unknown;
     unknown.gpr[11] = 4242;
     guest::services::handle_syscall(kernel, unknown, memory);
@@ -575,11 +1019,60 @@ class BootServicesTest(unittest.TestCase):
     def test_boot_services_synthetic(self):
         imports = [{
             "library": "sysPrxForUser",
-            "num_func": 6,
+            "num_func": 9,
             "func_nids": [0x744680A2, 0x2F85C0EF, 0x8461E528,
-                          0x1573DC3F, 0x1BC200F4, 0x350D454E],
+                          0x1573DC3F, 0x1BC200F4, 0x350D454E, 0x24A1EA07, 0xAFF080A4, 0xC3476D0C],
             "func_entries": [0x10100, 0x10120, 0x10140, 0x10160,
-                             0x10180, 0x101A0],
+                             0x10180, 0x101A0, 0x10200, 0x10220, 0x10280],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "cellSysutil",
+            "num_func": 2,
+            "func_nids": [0x9D98AFA0, 0x189A74DA],
+            "func_entries": [0x101C0, 0x101E0],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "cellSysmodule",
+            "num_func": 3,
+            "func_nids": [0x5A59E258, 0x32267A31, 0x63FF6FF9],
+            "func_entries": [0x10240, 0x10260, 0x10300],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "sys_net",
+            "num_func": 1,
+            "func_nids": [0x139A9E9B],
+            "func_entries": [0x102A0],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "cellNetCtl",
+            "num_func": 2,
+            "func_nids": [0xBD5A59FC, 0x8B3EBA69],
+            "func_entries": [0x102C0, 0x102E0],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "cellUserInfo",
+            "num_func": 1,
+            "func_nids": [0xC55E338B],
+            "func_entries": [0x10320],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "sceNpTrophy",
+            "num_func": 6,
+            "func_nids": [0x39567781, 0xA7FABF4D, 0xE3BF9A28, 0x1C25470D, 0x3741ECC7, 0x623CD2DC],
+            "func_entries": [0x10340, 0x10360, 0x10380, 0x103A0, 0x103C0, 0x10400],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "cellGame",
+            "num_func": 4,
+            "func_nids": [0xF52639EA, 0x3A5D726A, 0xB7A45CAF, 0x70ACEC67],
+            "func_entries": [0x103E0, 0x10420, 0x10440, 0x10460],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }]

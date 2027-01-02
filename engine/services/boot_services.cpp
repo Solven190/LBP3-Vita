@@ -284,9 +284,9 @@ std::int64_t sys_time_get_system_time(Kernel& kernel) {
 std::int64_t sys_ppu_thread_get_id(PpuState& state,
                                    GuestMemory& memory) {
     const std::uint64_t out = state.gpr[3];
-    if (out > memory.capacity() || 4 > memory.capacity() - out)
+    if (out > memory.capacity() || 8 > memory.capacity() - out)
         return kCellEinval;
-    guest_store(memory, out, 1, 4);
+    guest_store(memory, out, state.thread_id, 8);
     return kCellOk;
 }
 
@@ -319,6 +319,268 @@ void register_boot_services(Kernel& kernel) {
             return sys_ppu_thread_get_id(state, memory);
         });
     kernel.register_guest_service(
+        "sysPrxForUser:0x24a1ea07",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // sys_ppu_thread_create(thread_id*, entry, arg,
+            // prio, stacksize, flags, name): identified by
+            // recomputing the documented NID hash; prototype
+            // documented on the PS3 Developer wiki LV2 table
+            // (syscall 52). Entry is a function descriptor
+            // {code, toc, env}. The thread is recorded pending
+            // and run cooperatively by the host dispatcher
+            // when the creating thread sleeps or waits.
+            const std::uint64_t out = state.gpr[3];
+            const std::uint64_t descriptor = state.gpr[4];
+            const std::uint64_t stacksize = state.gpr[7];
+            const auto code = guest_load(memory, descriptor, 4);
+            const auto toc = guest_load(memory, descriptor + 4, 4);
+            if (out > memory.capacity() ||
+                8 > memory.capacity() - out || !code || !toc ||
+                *code == 0 || *code >= memory.capacity() ||
+                stacksize == 0) {
+                return kCellEinval;
+            }
+            const auto stack = memory.allocate(
+                static_cast<std::size_t>(stacksize), 16);
+            if (!stack.has_value())
+                return kCellEnomem;
+            PpuState thread;
+            thread.pc = *code;
+            thread.gpr[2] = *toc;
+            thread.gpr[3] = state.gpr[5];
+            thread.gpr[1] = *stack + stacksize - 0x100;
+            thread.lr = 0;
+            // A created thread starts with its TLS block
+            // initialised from the executable template, as the
+            // main thread's CRT initialisation does.
+            if (kernel.tls_virtual_size() != 0) {
+                const int tls_result =
+                    sys_initialize_tls(kernel, thread, memory);
+                if (tls_result != kCellOk)
+                    return tls_result;
+            }
+            const std::uint32_t id =
+                kernel.create_guest_thread(thread);
+            guest_store(memory, out, id, 8);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sysPrxForUser:0xaff080a4",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // sys_ppu_thread_exit(errorcode): identified by
+            // recomputing the documented NID hash; documented
+            // on the LV2 table (syscall 41). Does not return:
+            // the stub resumes at lr, so lr is cleared and the
+            // exit code recorded for join.
+            const std::uint64_t code = state.gpr[3];
+            kernel.finish_guest_thread(state.thread_id, code);
+            state.lr = 0;
+            return static_cast<std::int64_t>(code);
+        });
+    kernel.register_guest_service(
+        "sysPrxForUser:0xc3476d0c",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // sys_lwmutex_destroy(lwmutex): identified by
+            // recomputing the documented NID hash. A locked
+            // mutex is busy; an unknown one is einval.
+            Kernel::LwMutex* mutex =
+                kernel.find_lwmutex(state.gpr[3]);
+            if (mutex == nullptr)
+                return kCellEinval;
+            if (mutex->locked)
+                return static_cast<int>(0x8001000au);
+            kernel.erase_lwmutex(state.gpr[3]);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellSysmodule:0x5a59e258",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellSysmoduleIsLoaded(module_id): identified by
+            // recomputing the documented NID hash. Ok only
+            // when the module was loaded through LoadModule.
+            return kernel.sysmodule_loaded(state.gpr[3])
+                       ? kCellOk
+                       : static_cast<int>(0x80012003u);
+        });
+    kernel.register_guest_service(
+        "cellSysmodule:0x32267a31",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellSysmoduleLoadModule(module_id): identified
+            // by recomputing the documented NID hash. Records
+            // the module as loaded; its functions are served
+            // by their own named services.
+            kernel.load_sysmodule(state.gpr[3]);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_net:0x139a9e9b",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // sys_net_initialize_network_ex(param): identified
+            // by recomputing the documented NID hash. Records
+            // the network stack as initialised; socket services
+            // are served by their own named entries.
+            if (state.gpr[3] >= memory.capacity())
+                return kCellEinval;
+            kernel.set_network_initialized();
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellNetCtl:0xbd5a59fc",
+        [](PpuState&, GuestMemory&) {
+            // cellNetCtlInit(): identified by recomputing the
+            // documented NID hash. Network control starts;
+            // state queries are served by their own entries.
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellNetCtl:0x8b3eba69",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellNetCtlGetState(state*): identified by
+            // recomputing the documented NID hash. State 3 is
+            // IP obtained; socket services are served by
+            // their own named entries.
+            if (state.gpr[3] > memory.capacity() ||
+                4 > memory.capacity() - state.gpr[3])
+                return kCellEinval;
+            guest_store(memory, state.gpr[3], 3, 4);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellSysmodule:0x63ff6ff9",
+        [](PpuState&, GuestMemory&) {
+            // cellSysmoduleInitialize(): identified by
+            // recomputing the documented NID hash.
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellUserInfo:0xc55e338b",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellUserInfoGetList(list, number, current):
+            // identified by recomputing the documented NID
+            // hash. One local user, current index 0.
+            for (int i = 3; i <= 5; ++i) {
+                if (state.gpr[i] > memory.capacity() ||
+                    4 > memory.capacity() - state.gpr[i])
+                    return kCellEinval;
+            }
+            guest_store(memory, state.gpr[3], 0, 4);
+            guest_store(memory, state.gpr[4], 1, 4);
+            guest_store(memory, state.gpr[5], 0, 4);
+            return kCellOk;
+        });
+    for (const char* key :
+         {"sceNpTrophy:0x39567781", "sceNpTrophy:0xa7fabf4d",
+          "sceNpTrophy:0x3741ecc7",
+          "sceNpTrophy:0x623cd2dc"}) {
+        // sceNpTrophyInit / sceNpTrophyTerm: identified by
+        // recomputing the documented NID hash.
+        kernel.register_guest_service(
+            key, [](PpuState&, GuestMemory&) { return kCellOk; });
+    }
+    kernel.register_guest_service(
+        "sceNpTrophy:0xe3bf9a28",
+        [](PpuState& state, GuestMemory& memory) {
+            // sceNpTrophyCreateContext(context, comm_id,
+            // comm_sign, options): identified by recomputing
+            // the documented NID hash.
+            if (state.gpr[3] > memory.capacity() ||
+                4 > memory.capacity() - state.gpr[3])
+                return kCellEinval;
+            guest_store(memory, state.gpr[3], 1, 4);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sceNpTrophy:0x1c25470d",
+        [](PpuState& state, GuestMemory& memory) {
+            // sceNpTrophyCreateHandle(handle): identified by
+            // recomputing the documented NID hash.
+            if (state.gpr[3] > memory.capacity() ||
+                4 > memory.capacity() - state.gpr[3])
+                return kCellEinval;
+            guest_store(memory, state.gpr[3], 1, 4);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGame:0xf52639ea",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellGameBootCheck(type, attributes, dir_name):
+            // identified by recomputing the documented NID
+            // hash. Disc game, no attributes.
+            if (state.gpr[3] > memory.capacity() ||
+                4 > memory.capacity() - state.gpr[3] ||
+                state.gpr[4] > memory.capacity() ||
+                4 > memory.capacity() - state.gpr[4])
+                return kCellEinval;
+            guest_store(memory, state.gpr[3], 2, 4);
+            guest_store(memory, state.gpr[4], 0, 4);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGame:0x3a5d726a",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellGameGetParamString(id, buffer, size):
+            // identified by recomputing the documented NID
+            // hash. No parameter value is known here, so an
+            // empty string is written.
+            if (state.gpr[5] == 0 ||
+                state.gpr[4] > memory.capacity() ||
+                state.gpr[5] > memory.capacity() - state.gpr[4])
+                return kCellEinval;
+            guest_store(memory, state.gpr[4], 0, 1);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGame:0xb7a45caf",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellGameGetParamInt(id, value): identified by
+            // recomputing the documented NID hash. No value is
+            // known here, so zero is written.
+            if (state.gpr[4] > memory.capacity() ||
+                4 > memory.capacity() - state.gpr[4])
+                return kCellEinval;
+            guest_store(memory, state.gpr[4], 0, 4);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGame:0x70acec67",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellGameContentPermit(content_info_path,
+            // usrdir_path): identified by recomputing the
+            // documented NID hash. Paths are not known here,
+            // so empty strings are written; file services
+            // serve the game's own data by name.
+            for (int i = 3; i <= 4; ++i) {
+                if (state.gpr[i] >= memory.capacity())
+                    return kCellEinval;
+                guest_store(memory, state.gpr[i], 0, 1);
+            }
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellSysutil:0x9d98afa0",
+        [&kernel](PpuState& state, GuestMemory&) {
+            // cellSysutilRegisterCallback(slot, func, userdata):
+            // identified by recomputing the documented NID hash.
+            // Four callback slots are documented; the callback
+            // descriptor and user data are recorded for the
+            // system-event check. No event source exists yet.
+            const std::uint64_t slot = state.gpr[3];
+            if (slot >= 4 || state.gpr[4] == 0)
+                return kCellEinval;
+            kernel.register_sysutil_callback(slot, state.gpr[4],
+                                             state.gpr[5]);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellSysutil:0x189a74da",
+        [](PpuState&, GuestMemory&) {
+            // cellSysutilCheckCallback(void): identified by
+            // recomputing the documented NID hash. No system
+            // event is pending in this runtime, so no callback
+            // runs and the check returns ok.
+            return kCellOk;
+        });
+    kernel.register_guest_service(
         "sysPrxForUser:0x8461e528",
         [&kernel](PpuState&, GuestMemory&) {
             return sys_time_get_system_time(kernel);
@@ -327,6 +589,101 @@ void register_boot_services(Kernel& kernel) {
 
 void handle_syscall(Kernel& kernel, PpuState& state, GuestMemory& memory) {
     const std::uint64_t number = state.gpr[11];
+    if (number >= 91 && number <= 94) {
+        // Semaphore family (LV2 table): 91 destroy, 92 wait,
+        // 93 trywait, 94 post. Waiting is cooperative: pending
+        // guest threads run first, then the counter is retried.
+        Kernel::Semaphore* sem = kernel.find_semaphore(
+            static_cast<std::uint32_t>(state.gpr[3]));
+        if (sem == nullptr) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEinval));
+            return;
+        }
+        if (number == 91) {
+            kernel.erase_semaphore(
+                static_cast<std::uint32_t>(state.gpr[3]));
+            state.gpr[3] = kCellOk;
+            return;
+        }
+        if (number == 94) {
+            const std::int64_t amount =
+                state.gpr[4] == 0
+                    ? 1
+                    : static_cast<std::int64_t>(state.gpr[4]);
+            sem->value += amount;
+            if (sem->maximum > 0 && sem->value > sem->maximum)
+                sem->value = sem->maximum;
+            state.gpr[3] = kCellOk;
+            return;
+        }
+        if (sem->value <= 0 && number == 92)
+            kernel.run_pending_guest_threads(memory, 4000000);
+        sem = kernel.find_semaphore(
+            static_cast<std::uint32_t>(state.gpr[3]));
+        if (sem != nullptr && sem->value > 0) {
+            --sem->value;
+            state.gpr[3] = kCellOk;
+        } else {
+            if (number == 92)
+                state.yielded = true;
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(
+                    static_cast<int>(0x8001000au)));
+        }
+        return;
+    }
+    if (number == 872) {
+        // sys_get_openpsid(ptr): documented LV2 syscall; a
+        // 16-byte console id. This runtime has no console id
+        // and reports zero.
+        if (state.gpr[3] > memory.capacity() ||
+            16 > memory.capacity() - state.gpr[3]) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEinval));
+            return;
+        }
+        guest_store(memory, state.gpr[3], 0, 8);
+        guest_store(memory, state.gpr[3] + 8, 0, 8);
+        state.gpr[3] = kCellOk;
+        return;
+    }
+    if (number == 44) {
+        // sys_ppu_thread_join(thread_id, vptr): documented on
+        // the PS3 Developer wiki LV2 syscall table. Pending
+        // guest threads run cooperatively first; the finished
+        // thread's exit code is written as u64 through vptr.
+        kernel.run_pending_guest_threads(memory, 4000000);
+        Kernel::GuestThread* thread = kernel.find_guest_thread(
+            static_cast<std::uint32_t>(state.gpr[3]));
+        if (thread == nullptr || !thread->finished ||
+            (state.gpr[4] != 0 &&
+             (state.gpr[4] > memory.capacity() ||
+              8 > memory.capacity() - state.gpr[4]))) {
+            state.gpr[3] = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(kCellEinval));
+            return;
+        }
+        if (state.gpr[4] != 0)
+            guest_store(memory, state.gpr[4], thread->exit_code, 8);
+        state.gpr[3] = kCellOk;
+        return;
+    }
+    if (number == 141) {
+        // sys_timer_usleep(usecond_t): documented on the PS3
+        // Developer wiki LV2 syscall table. The calling thread
+        // sleeps for the requested microseconds; this runtime
+        // sleeps the host thread, rounded up to milliseconds.
+        const std::uint64_t us = state.gpr[3];
+        // Cooperative scheduling point: pending guest threads
+        // run before the creating thread sleeps.
+        kernel.run_pending_guest_threads(memory, 4000000);
+        if (us > 0)
+            kernel.sleep_ms(
+                static_cast<std::uint32_t>((us + 999) / 1000));
+        state.gpr[3] = kCellOk;
+        return;
+    }
     if (number == 147) {
         // sys_time_get_timebase_frequency(void): documented on
         // the PS3 Developer wiki LV2 syscall table; the PS3

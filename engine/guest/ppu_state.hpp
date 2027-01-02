@@ -62,6 +62,8 @@ struct PpuState {
     std::uint64_t trap_address = 0;
     std::uint32_t trap_word = 0;
     const char* trap_reason = "";
+    std::uint32_t thread_id = 1;  // main guest thread
+    bool yielded = false;  // cooperative scheduling point
 
     LBP3_NOINLINE void trap(std::uint64_t address, std::uint32_t word) {
         trap_named(address, word, "instruction");

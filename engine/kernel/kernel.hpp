@@ -1,11 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "counters/counters.hpp"
 #include "guest/guest_memory.hpp"
@@ -75,6 +77,21 @@ public:
         return it == lwmutexes_.end() ? nullptr : &it->second;
     }
     std::size_t lwmutex_count() const { return lwmutexes_.size(); }
+    bool erase_lwmutex(std::uint64_t address) {
+        return lwmutexes_.erase(address) != 0;
+    }
+
+    // Loaded system modules (cellSysmoduleLoadModule): ids
+    // recorded as loaded; their functions are served by their
+    // own named services, never faked by the load itself.
+    bool sysmodule_loaded(std::uint64_t id) const {
+        return loaded_sysmodules_.count(id) != 0;
+    }
+    bool network_initialized() const { return network_initialized_; }
+    void set_network_initialized() { network_initialized_ = true; }
+    void load_sysmodule(std::uint64_t id) {
+        loaded_sysmodules_.insert(id);
+    }
 
     // Memory containers (sys_memory_container_create): an id
     // naming a reserved guest-memory region of a fixed size,
@@ -140,10 +157,87 @@ public:
         return it == semaphores_.end() ? nullptr : &it->second;
     }
     std::size_t semaphore_count() const { return semaphores_.size(); }
+    bool erase_semaphore(std::uint32_t id) {
+        return semaphores_.erase(id) != 0;
+    }
 
     void info(const std::string& component,
               const std::string& event, const std::string& detail) {
         log_.info(component, event, detail);
+    }
+
+    // Guest PPU threads (sys_ppu_thread_create): created
+    // threads are pending until the host dispatcher runs them
+    // cooperatively through the runner, with a step budget so
+    // a worker loop cannot starve the creating thread. The
+    // runner owns chunk dispatch; the kernel owns the records.
+    struct GuestThread {
+        std::uint32_t id = 0;
+        PpuState state;
+        bool finished = false;
+        bool running = false;
+        std::uint64_t exit_code = 0;
+    };
+    using GuestThreadRunner =
+        std::function<void(GuestThread&, GuestMemory&,
+                           std::uint64_t)>;
+    void set_guest_thread_runner(GuestThreadRunner runner) {
+        guest_thread_runner_ = std::move(runner);
+    }
+    std::uint32_t create_guest_thread(PpuState state) {
+        const std::uint32_t id = next_guest_thread_id_++;
+        state.thread_id = id;
+        guest_threads_.push_back({id, state, false});
+        return id;
+    }
+    GuestThread* find_guest_thread(std::uint32_t id) {
+        for (auto& thread : guest_threads_) {
+            if (thread.id == id)
+                return &thread;
+        }
+        return nullptr;
+    }
+    void finish_guest_thread(std::uint32_t id,
+                             std::uint64_t exit_code) {
+        if (GuestThread* thread = find_guest_thread(id)) {
+            thread->finished = true;
+            thread->exit_code = exit_code;
+        }
+    }
+    std::size_t guest_thread_count() const {
+        return guest_threads_.size();
+    }
+    void run_pending_guest_threads(GuestMemory& memory,
+                                   std::uint64_t step_budget) {
+        if (!guest_thread_runner_)
+            return;
+        // Index loop: a running thread may create more
+        // threads, and a nested scheduling point must not
+        // re-enter a thread that is already running.
+        for (std::size_t i = 0; i < guest_threads_.size(); ++i) {
+            GuestThread& thread = guest_threads_[i];
+            if (thread.finished || thread.running)
+                continue;
+            thread.running = true;
+            guest_thread_runner_(thread, memory, step_budget);
+            guest_threads_[i].running = false;
+        }
+    }
+
+    // System callbacks (cellSysutilRegisterCallback): slot to
+    // guest callback descriptor and user data. No system event
+    // source exists yet, so check reports none pending.
+    struct SysutilCallback {
+        std::uint64_t function = 0;
+        std::uint64_t userdata = 0;
+    };
+    void register_sysutil_callback(std::uint64_t slot,
+                                   std::uint64_t function,
+                                   std::uint64_t userdata) {
+        sysutil_callbacks_[slot] = {function, userdata};
+    }
+    std::size_t sysutil_callback_count() const {
+        return sysutil_callbacks_.size();
     }
 
     // Debug exception-handler mask recorded by syscall 988.
@@ -166,11 +260,20 @@ private:
     std::uint64_t tls_file_size_ = 0;
     std::uint64_t tls_virtual_size_ = 0;
     std::unordered_map<std::uint64_t, LwMutex> lwmutexes_;
+    std::unordered_set<std::uint64_t> loaded_sysmodules_;
+    bool network_initialized_ = false;
     std::unordered_map<std::uint32_t, MemoryContainer>
         memory_containers_;
     std::uint32_t next_container_id_ = 1;
     std::unordered_map<std::uint32_t, Semaphore> semaphores_;
     std::uint32_t next_semaphore_id_ = 1;
+    std::unordered_map<std::uint64_t, SysutilCallback>
+        sysutil_callbacks_;
+    // Deque: creating a thread from inside a running thread
+    // must not invalidate the running thread's record.
+    std::deque<GuestThread> guest_threads_;
+    std::uint32_t next_guest_thread_id_ = 2;
+    GuestThreadRunner guest_thread_runner_;
     std::uint64_t exception_handler_mask_ = 0;
 };
 
