@@ -664,6 +664,39 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("soft callee limit",
                       refused[PIPE_BASE + 48])
 
+    def test_pipeline_default_seeds_whole_soft_callee_chain(self):
+        from test_pipeline import BASE as PIPE_BASE, build
+        import pipeline
+        # One descriptor seed whose helper calls a callee that
+        # calls another: two soft-callee seeds from one
+        # descriptor. The pipeline default seeds the whole
+        # evidence chain in one cycle instead of refusing the
+        # second callee by an arbitrary per-descriptor bound;
+        # an explicit limit still bounds it by name.
+        words = [BLR] + [NOP] * 8 + [bl(12), BLR, NOP,
+                                     bl(8), BLR,
+                                     addi(3, 3, 5), BLR]
+        data = bytearray(build(relocations=[], words=words, entry=0))
+        struct.pack_into(">II", data, 0x2000, 36, 0x1000)
+        result = pipeline.run_pipeline(bytes(data), capacity=0x2000,
+                                       base=PIPE_BASE)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["stage"], "done")
+        self.assertEqual(result["data_seeds"], 1)
+        self.assertIn(PIPE_BASE + 48, result["chunks"])
+        self.assertIn(PIPE_BASE + 56, result["chunks"])
+        self.assertEqual(result["soft_callee_seeds"], 2)
+        self.assertEqual(result["refused_data_seeds"], [])
+        result = pipeline.run_pipeline(bytes(data), capacity=0x2000,
+                                       base=PIPE_BASE,
+                                       soft_callee_limit=1)
+        self.assertEqual(result["stage"], "done")
+        self.assertEqual(result["soft_callee_seeds"], 1)
+        refused = dict(result["refused_data_seeds"])
+        self.assertEqual(len(refused), 1)
+        self.assertIn("soft callee limit",
+                      next(iter(refused.values())))
+
     def test_pipeline_profile_seed_without_descriptor(self):
         from test_pipeline import BASE as PIPE_BASE, build
         import pipeline

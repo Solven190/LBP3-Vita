@@ -9,12 +9,17 @@ scanned in data segments, evidence only, import entries
 external; a descriptor seed that cannot be discovered cleanly
 is refused by name in the result, not fatal, and a soft
 function's direct callee is seeded soft itself under the same
-refusal rule, bounded by soft_callee_limit; by default at most
-one soft-callee seed per descriptor seed, so soft evidence
-cannot seed the whole program, the bound is spent on the
-callees the most distinct soft callers name (address only
-breaking ties), and callees past the bound are
-refused by name in the result; execution-profile seeds --
+refusal rule. By default the whole soft-callee closure is
+seeded in one cycle: every seed still rests on descriptor plus
+direct-call evidence (never a bare pointer), each address is
+seeded soft at most once so the closure terminates, and a
+per-descriptor bound only forced one generate/build cycle per
+observed address, because the callees execution reaches first
+are typically named by a single soft caller and rank last.
+An explicit soft_callee_limit still bounds the closure, spent
+on the callees the most distinct soft callers name (address
+only breaking ties), with callees past the bound refused by
+name in the result; execution-profile seeds --
 addresses a prior run demonstrably reached, supplied as input
 data, never hardcoded -- are seeded proven-reachable instead,
 override soft refusal or the limit, and hard-fail discovery
@@ -201,13 +206,11 @@ def run_pipeline(data, capacity, base=None, soft_callee_limit=None,
         words, loaded["base"], exec_ranges, data_ranges,
         toc=result["toc"], rebase=rebase)
     result["data_seeds"] = len(data_seeds)
-    if soft_callee_limit is None:
-        # Bounded by default: at most one soft-callee seed per
-        # descriptor seed. The unbounded closure seeds several
-        # times the descriptor count and discovers most of the
-        # program on descriptor evidence alone; callees past
-        # the bound are refused by name, never silently dropped.
-        soft_callee_limit = len(data_seeds)
+    # soft_callee_limit=None seeds the whole soft-callee
+    # closure, as in discover_functions: descriptor plus
+    # direct-call evidence only, each address seeded soft at
+    # most once. An explicit limit bounds it instead, with
+    # callees past the bound refused by name.
     try:
         program = discover_functions(
             words, loaded["base"], [result["entry"]],

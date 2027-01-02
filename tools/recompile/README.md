@@ -72,12 +72,12 @@ copied) is in [docs/LAYOUT.md](../../docs/LAYOUT.md).
   function calls is proven and fails hard. A soft function's
   direct callee is seeded soft itself, recursively and only for
   direct call targets, under the same refusal rule;
-  `soft_callee_limit` caps how many addresses are seeded that
-  way (the cap is spent ranked by distinct soft-caller count,
-  most first, address breaking ties, so the lowest-ranked are
-  refused by name past the cap with their caller count; the
-  pipeline defaults to
-  at most one soft-callee seed per descriptor seed), and each
+  an explicit `soft_callee_limit` caps how many addresses are
+  seeded that way (the cap is spent ranked by distinct
+  soft-caller count, most first, address breaking ties, so
+  the lowest-ranked are refused by name past the cap with
+  their caller count), while the pipeline default seeds the
+  whole closure in one cycle, and each
   address is seeded soft at most once, so the closure
   terminates on call cycles. Execution-profile seeds
   (`profile_seeds`, addresses a prior run demonstrably reached,
