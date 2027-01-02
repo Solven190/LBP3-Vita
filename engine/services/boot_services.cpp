@@ -1495,6 +1495,14 @@ void handle_syscall(Kernel& kernel, PpuState& state, GuestMemory& memory) {
         Kernel::Semaphore* sem = kernel.find_semaphore(
             static_cast<std::uint32_t>(state.gpr[3]));
         if (sem == nullptr) {
+            // A wait naming an id no create has issued yet is a
+            // worker started before its creator created its
+            // semaphore. Yield cooperatively so the creator can
+            // run and create it, instead of spinning on the
+            // error and starving that thread. Trywait and the
+            // other operations stay non-blocking.
+            if (number == 92)
+                state.yielded = true;
             state.gpr[3] = static_cast<std::uint64_t>(
                 static_cast<std::int64_t>(kCellEinval));
             return;
@@ -1565,10 +1573,19 @@ void handle_syscall(Kernel& kernel, PpuState& state, GuestMemory& memory) {
     }
     if (number == 44) {
         // sys_ppu_thread_join(thread_id, vptr): documented on
-        // the PS3 Developer wiki LV2 syscall table. Pending
-        // guest threads run cooperatively first; the finished
-        // thread's exit code is written as u64 through vptr.
-        kernel.run_pending_guest_threads(memory, 4000000);
+        // the PS3 Developer wiki LV2 syscall table. Join blocks
+        // until the thread exits, so pending guest threads run
+        // cooperatively in rounds until it finishes (bounded,
+        // so a deadlocked guest cannot hang the host forever);
+        // the exit code is written as u64 through vptr.
+        for (int round = 0; round < 256; ++round) {
+            Kernel::GuestThread* pending =
+                kernel.find_guest_thread(
+                    static_cast<std::uint32_t>(state.gpr[3]));
+            if (pending == nullptr || pending->finished)
+                break;
+            kernel.run_pending_guest_threads(memory, 4000000);
+        }
         Kernel::GuestThread* thread = kernel.find_guest_thread(
             static_cast<std::uint32_t>(state.gpr[3]));
         if (thread == nullptr || !thread->finished ||
@@ -1591,8 +1608,14 @@ void handle_syscall(Kernel& kernel, PpuState& state, GuestMemory& memory) {
         // sleeps the host thread, rounded up to milliseconds.
         const std::uint64_t us = state.gpr[3];
         // Cooperative scheduling point: pending guest threads
-        // run before the creating thread sleeps.
-        kernel.run_pending_guest_threads(memory, 4000000);
+        // run in rounds while they make progress, as they
+        // would concurrently during the sleep on hardware,
+        // bounded so a spinning guest cannot hang the host.
+        for (int round = 0; round < 256; ++round) {
+            if (!kernel.run_pending_guest_threads(memory,
+                                                  4000000))
+                break;
+        }
         if (us > 0)
             kernel.sleep_ms(
                 static_cast<std::uint32_t>((us + 999) / 1000));

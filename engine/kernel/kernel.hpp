@@ -209,10 +209,18 @@ public:
     std::size_t guest_thread_count() const {
         return guest_threads_.size();
     }
-    void run_pending_guest_threads(GuestMemory& memory,
+    // Runs each pending thread once. Returns whether any
+    // thread made progress: finished, or consumed its whole
+    // step budget without yielding at a wait. A round where
+    // every thread yields immediately is a deadlock or idle
+    // pool, and callers looping on progress stop there. The
+    // runner leaves state.yielded as the wait set it; it is
+    // cleared here before each run.
+    bool run_pending_guest_threads(GuestMemory& memory,
                                    std::uint64_t step_budget) {
         if (!guest_thread_runner_)
-            return;
+            return false;
+        bool progress = false;
         // Index loop: a running thread may create more
         // threads, and a nested scheduling point must not
         // re-enter a thread that is already running.
@@ -221,9 +229,14 @@ public:
             if (thread.finished || thread.running)
                 continue;
             thread.running = true;
+            thread.state.yielded = false;
             guest_thread_runner_(thread, memory, step_budget);
             guest_threads_[i].running = false;
+            if (guest_threads_[i].finished ||
+                !guest_threads_[i].state.yielded)
+                progress = true;
         }
+        return progress;
     }
 
     // System callbacks (cellSysutilRegisterCallback): slot to

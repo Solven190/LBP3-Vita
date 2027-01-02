@@ -675,6 +675,52 @@ int main() {
     check(guest_load(memory, 0x28030, 8).value_or(0) == 0x77,
           "syscall 44 exit code written");
 
+    // Join blocks until the thread exits: a thread needing
+    // several cooperative rounds (finishing only on the third
+    // runner invocation) is joined successfully, not failed
+    // after one round.
+    const std::uint32_t slow_id =
+        kernel.create_guest_thread(PpuState{});
+    int slow_rounds = 0;
+    kernel.set_guest_thread_runner(
+        [&](Kernel::GuestThread& thread, GuestMemory&,
+            std::uint64_t) {
+            if (thread.id == slow_id && ++slow_rounds >= 3) {
+                thread.finished = true;
+                thread.exit_code = 0x55;
+            }
+        });
+    PpuState slow_join;
+    slow_join.gpr[11] = 44;
+    slow_join.gpr[3] = slow_id;
+    slow_join.gpr[4] = 0x28038;
+    guest::services::handle_syscall(kernel, slow_join, memory);
+    check(static_cast<std::int64_t>(slow_join.gpr[3]) == 0,
+          "syscall 44 join waits rounds");
+    check(guest_load(memory, 0x28038, 8).value_or(0) == 0x55,
+          "syscall 44 slow exit code written");
+
+    // Usleep runs pending threads in rounds while they make
+    // progress: a thread finishing only on the third runner
+    // invocation completes during one usleep, instead of the
+    // sleeper waking after a single round to find it unfinished.
+    const std::uint32_t sleepy_id =
+        kernel.create_guest_thread(PpuState{});
+    int sleepy_rounds = 0;
+    kernel.set_guest_thread_runner(
+        [&](Kernel::GuestThread& thread, GuestMemory&,
+            std::uint64_t) {
+            if (thread.id == sleepy_id && ++sleepy_rounds >= 3)
+                thread.finished = true;
+        });
+    PpuState usleep_rounds;
+    usleep_rounds.gpr[11] = 141;
+    usleep_rounds.gpr[3] = 0;
+    guest::services::handle_syscall(kernel, usleep_rounds,
+                                    memory);
+    check(kernel.find_guest_thread(sleepy_id)->finished,
+          "usleep rounds until pending thread finishes");
+
 
     // cellSysmoduleIsLoaded(id) / cellSysmoduleLoadModule(id):
     // identified by recomputing the documented NID hash. A
@@ -811,6 +857,20 @@ int main() {
     sem_wait_empty.gpr[3] = sem_id;
     guest::services::handle_syscall(kernel, sem_wait_empty, memory);
     check(sem_wait_empty.yielded, "semaphore wait empty yields");
+    // Wait on an id no create has issued yet (a worker started
+    // before its creator created its semaphore): the wait must
+    // yield cooperatively instead of spinning on the error and
+    // starving the creator thread that would create it.
+    PpuState sem_wait_unknown;
+    sem_wait_unknown.gpr[11] = 92;
+    sem_wait_unknown.gpr[3] = 0;
+    sem_wait_unknown.gpr[4] = 0;
+    guest::services::handle_syscall(kernel, sem_wait_unknown,
+                                    memory);
+    check(sem_wait_unknown.yielded,
+          "semaphore wait unknown id yields");
+    check(static_cast<std::int64_t>(sem_wait_unknown.gpr[3]) != 0,
+          "semaphore wait unknown id fails");
     PpuState sem_post;
     sem_post.gpr[11] = 94;
     sem_post.gpr[3] = sem_id;
