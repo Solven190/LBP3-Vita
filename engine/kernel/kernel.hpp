@@ -8,6 +8,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "counters/counters.hpp"
 #include "guest/guest_memory.hpp"
@@ -240,6 +241,55 @@ public:
         return sysutil_callbacks_.size();
     }
 
+    // Open guest files (cellFsOpen): a descriptor naming the
+    // guest path, open flags and file contents read through
+    // the platform data root. Contents are held whole for now;
+    // later read/write services will move the offset.
+    struct GuestFile {
+        std::string path;
+        std::uint64_t flags = 0;
+        std::vector<std::uint8_t> contents;
+        std::uint64_t offset = 0;
+    };
+    // Reads path under the data root; nothing when missing or
+    // escaping it (the platform refuses escapes).
+    std::optional<std::vector<std::uint8_t>> read_guest_file(
+        const std::string& path) {
+        return platform_.read_file(path);
+    }
+    std::uint32_t register_guest_file(GuestFile file) {
+        const std::uint32_t fd = next_guest_fd_++;
+        guest_files_[fd] = std::move(file);
+        return fd;
+    }
+    GuestFile* find_guest_file(std::uint32_t fd) {
+        const auto it = guest_files_.find(fd);
+        return it == guest_files_.end() ? nullptr : &it->second;
+    }
+    bool erase_guest_file(std::uint32_t fd) {
+        return guest_files_.erase(fd) != 0;
+    }
+    std::size_t guest_file_count() const {
+        return guest_files_.size();
+    }
+
+    // Graphics context (_cellGcmInitBody): command buffer
+    // span and IO region recorded at init. No RSX rendering
+    // exists yet; this is the documented setup state only.
+    struct GcmContext {
+        std::uint64_t context_address = 0;
+        std::uint64_t command_begin = 0;
+        std::uint64_t command_size = 0;
+        std::uint64_t io_address = 0;
+        std::uint64_t io_size = 0;
+    };
+    void set_gcm_context(GcmContext context) {
+        gcm_context_ = context;
+    }
+    const std::optional<GcmContext>& gcm_context() const {
+        return gcm_context_;
+    }
+
     // Debug exception-handler mask recorded by syscall 988.
     void set_exception_handler_mask(std::uint64_t mask) {
         exception_handler_mask_ = mask;
@@ -275,6 +325,9 @@ private:
     std::uint32_t next_guest_thread_id_ = 2;
     GuestThreadRunner guest_thread_runner_;
     std::uint64_t exception_handler_mask_ = 0;
+    std::unordered_map<std::uint32_t, GuestFile> guest_files_;
+    std::uint32_t next_guest_fd_ = 3;
+    std::optional<GcmContext> gcm_context_;
 };
 
 } // namespace lbp3

@@ -7,7 +7,8 @@
 namespace lbp3 {
 
 LinuxPlatform::LinuxPlatform(std::filesystem::path data_root)
-    : root_(std::filesystem::absolute(data_root).lexically_normal()) {}
+    : root_(std::filesystem::weakly_canonical(
+          std::filesystem::absolute(data_root))) {}
 
 std::optional<std::filesystem::path> LinuxPlatform::resolve(const std::string& path) const {
     const std::filesystem::path joined = (root_ / path).lexically_normal();

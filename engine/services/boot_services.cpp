@@ -14,6 +14,7 @@ constexpr int kCellEinval = static_cast<int>(0x80010002u);
 constexpr int kCellEnomem = static_cast<int>(0x80010004u);
 constexpr int kCellEdeadlk = static_cast<int>(0x80010008u);
 constexpr int kCellEperm = static_cast<int>(0x80010009u);
+constexpr int kCellEnoent = static_cast<int>(0x80010006u);
 
 // PowerPC64 TLS ABI: the thread pointer r13 sits 0x7000 past the
 // start of the thread control block.
@@ -662,6 +663,138 @@ void register_boot_services(Kernel& kernel) {
             for (int i = 0; i < 48; i += 8)
                 guest_store(memory, stat + i, 0, 8);
             guest_store(memory, stat, 0x4000, 4);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "sys_fs:0x718bf5f8",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // cellFsOpen(path, flags, fd, arg, size): identified
+            // by recomputing the documented NID hash. The path
+            // is read from guest memory, validated against
+            // escaping the guest file root, and opened through
+            // the platform data root; the descriptor is
+            // registered in the kernel and written through the
+            // out-pointer. A missing file is CELL_ENOENT
+            // (0x80010006, public error table); a null or
+            // unterminated path or fd pointer is CELL_EINVAL.
+            const std::uint64_t path_addr = state.gpr[3];
+            const std::uint64_t flags = state.gpr[4];
+            const std::uint64_t fd_addr = state.gpr[5];
+            if (path_addr == 0 || path_addr >= memory.capacity() ||
+                fd_addr == 0 || fd_addr > memory.capacity() ||
+                4 > memory.capacity() - fd_addr)
+                return kCellEinval;
+            std::string path;
+            for (std::uint64_t i = 0; i < 1024; ++i) {
+                const auto byte =
+                    guest_load(memory, path_addr + i, 1);
+                if (!byte.has_value())
+                    return kCellEinval;
+                if (*byte == 0)
+                    break;
+                path.push_back(static_cast<char>(*byte));
+                if (i == 1023)
+                    return kCellEinval;
+            }
+            if (path.empty())
+                return kCellEinval;
+            // Map the guest absolute path under the data root;
+            // any parent-directory component escapes it.
+            std::string relative = path;
+            if (!relative.empty() && relative.front() == '/')
+                relative.erase(relative.begin());
+            if (relative.empty() ||
+                relative.find("..") != std::string::npos)
+                return kCellEinval;
+            auto contents = kernel.read_guest_file(relative);
+            if (!contents.has_value()) {
+                char detail[64];
+                std::snprintf(detail, sizeof(detail),
+                              "flags=0x%llx path_len=%zu "
+                              "result=enoent",
+                              static_cast<unsigned long long>(flags),
+                              path.size());
+                kernel.info("cellFs", "open", detail);
+                return kCellEnoent;
+            }
+            const std::uint32_t fd = kernel.register_guest_file(
+                {relative, flags, std::move(*contents), 0});
+            if (!guest_store(memory, fd_addr, fd, 4)) {
+                kernel.erase_guest_file(fd);
+                return kCellEinval;
+            }
+            char detail[64];
+            std::snprintf(detail, sizeof(detail),
+                          "flags=0x%llx path_len=%zu fd=%u",
+                          static_cast<unsigned long long>(flags),
+                          path.size(), fd);
+            kernel.info("cellFs", "open", detail);
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellSysutil:0x40e895d3",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellSysutilGetSystemParamInt(id, value):
+            // identified by recomputing the documented NID
+            // hash. Id 0x111 is the system language
+            // (CELL_SYSUTIL_SYSTEMPARAM_ID_LANG); this runtime
+            // reports English (US), documented value 1. An
+            // unknown id or null out-pointer is CELL_EINVAL;
+            // no other id is claimed until documented.
+            const std::uint64_t id = state.gpr[3];
+            const std::uint64_t value = state.gpr[4];
+            if (value == 0 || value > memory.capacity() ||
+                4 > memory.capacity() - value)
+                return kCellEinval;
+            if (id != 0x111)
+                return kCellEinval;
+            if (!guest_store(memory, value, 1, 4))
+                return kCellEinval;
+            return kCellOk;
+        });
+    kernel.register_guest_service(
+        "cellGcmSys:0x15bae46b",
+        [&kernel](PpuState& state, GuestMemory& memory) {
+            // _cellGcmInitBody(context, cmdSize, ioSize,
+            // ioAddress): public NID table; signature and the
+            // context record {begin, end, current, callback}
+            // from the public PSL1GHT gcm header. The record
+            // is allocated in guest memory, its command buffer
+            // spans cmdSize bytes at ioAddress inside the
+            // ioSize IO region, and its address is written
+            // through the out-pointer. Setup state is recorded
+            // in the kernel; no RSX rendering is claimed.
+            const std::uint64_t context_addr = state.gpr[3];
+            const std::uint64_t cmd_size = state.gpr[4];
+            const std::uint64_t io_size = state.gpr[5];
+            const std::uint64_t io_address = state.gpr[6];
+            char detail[128];
+            std::snprintf(detail, sizeof(detail),
+                          "cmd=0x%llx io=0x%llx io_addr=0x%llx",
+                          static_cast<unsigned long long>(cmd_size),
+                          static_cast<unsigned long long>(io_size),
+                          static_cast<unsigned long long>(io_address));
+            kernel.info("cellGcmSys", "init_body", detail);
+            if (context_addr == 0 ||
+                context_addr > memory.capacity() ||
+                4 > memory.capacity() - context_addr ||
+                cmd_size == 0 || io_size < cmd_size ||
+                io_address == 0 ||
+                io_address > memory.capacity() ||
+                cmd_size > memory.capacity() - io_address)
+                return kCellEinval;
+            const auto record = memory.allocate(16, 16);
+            if (!record.has_value())
+                return kCellEnomem;
+            guest_store(memory, *record, io_address, 4);
+            guest_store(memory, *record + 4,
+                        io_address + cmd_size, 4);
+            guest_store(memory, *record + 8, io_address, 4);
+            guest_store(memory, *record + 12, 0, 4);
+            if (!guest_store(memory, context_addr, *record, 4))
+                return kCellEinval;
+            kernel.set_gcm_context({*record, io_address, cmd_size,
+                                    io_address, io_size});
             return kCellOk;
         });
     kernel.register_guest_service(

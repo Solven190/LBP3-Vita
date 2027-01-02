@@ -1078,6 +1078,117 @@ int main() {
     check(static_cast<std::int64_t>(fs_stat.gpr[3]) < 0,
           "cellFsStat null refused");
 
+    // cellFsOpen(path, flags, fd, arg, size): identified by
+    // recomputing the documented NID hash. An existing file
+    // under the guest root opens and yields a descriptor; a
+    // missing file is CELL_ENOENT (0x80010006), an escaping
+    // path is refused.
+    {
+        std::FILE* f = std::fopen("guest.txt", "wb");
+        check(f != nullptr, "cellFsOpen fixture written");
+        if (f) { std::fputs("hi", f); std::fclose(f); }
+    }
+    PpuState fs_open;
+    const auto* fs_open_stub =
+        guest::services::find_service_stub(0x104E0);
+    check(fs_open_stub != nullptr, "cellFsOpen stub bound");
+    std::memcpy(memory.data(0x28A00), "/guest.txt", 11);
+    guest_store(memory, 0x28B00, 0xFFFFFFFFu, 4);
+    fs_open.gpr[3] = 0x28A00;
+    fs_open.gpr[4] = 0;  // read-only
+    fs_open.gpr[5] = 0x28B00;
+    fs_open.gpr[6] = 0;
+    fs_open.gpr[7] = 0;
+    fs_open.lr = 0x5000;
+    if (fs_open_stub) fs_open_stub->call(kernel, fs_open, memory);
+    check(static_cast<std::int64_t>(fs_open.gpr[3]) == 0,
+          "cellFsOpen existing ok");
+    check(guest_load(memory, 0x28B00, 4).value_or(0xFFFFFFFFu) !=
+              0xFFFFFFFFu,
+          "cellFsOpen fd written");
+    std::memcpy(memory.data(0x28A00), "/missing.bin", 13);
+    fs_open.gpr[3] = 0x28A00;
+    if (fs_open_stub) fs_open_stub->call(kernel, fs_open, memory);
+    check(static_cast<std::uint32_t>(fs_open.gpr[3]) == 0x80010006u,
+          "cellFsOpen missing enoent");
+    std::memcpy(memory.data(0x28A00), "/../escape", 11);
+    fs_open.gpr[3] = 0x28A00;
+    if (fs_open_stub) fs_open_stub->call(kernel, fs_open, memory);
+    check(static_cast<std::int64_t>(fs_open.gpr[3]) < 0,
+          "cellFsOpen escape refused");
+    fs_open.gpr[3] = 0;
+    if (fs_open_stub) fs_open_stub->call(kernel, fs_open, memory);
+    check(static_cast<std::int64_t>(fs_open.gpr[3]) < 0,
+          "cellFsOpen null refused");
+
+    // cellSysutilGetSystemParamInt(id, value): identified by
+    // recomputing the documented NID hash. Id 0x111 is the
+    // system language; English (US) is value 1. An unknown id
+    // or null out-pointer is refused.
+    PpuState sys_param;
+    const auto* sys_param_stub =
+        guest::services::find_service_stub(0x10500);
+    check(sys_param_stub != nullptr, "sysutil param stub bound");
+    guest_store(memory, 0x28C00, 0xFFFFFFFFu, 4);
+    sys_param.gpr[3] = 0x111;
+    sys_param.gpr[4] = 0x28C00;
+    sys_param.lr = 0x5000;
+    if (sys_param_stub)
+        sys_param_stub->call(kernel, sys_param, memory);
+    check(static_cast<std::int64_t>(sys_param.gpr[3]) == 0,
+          "cellSysutilGetSystemParamInt lang ok");
+    check(guest_load(memory, 0x28C00, 4).value_or(99) == 1,
+          "cellSysutilGetSystemParamInt lang english");
+    sys_param.gpr[3] = 0x9999;  // also resets return register
+    if (sys_param_stub)
+        sys_param_stub->call(kernel, sys_param, memory);
+    check(static_cast<std::int64_t>(sys_param.gpr[3]) < 0,
+          "cellSysutilGetSystemParamInt bad id refused");
+    sys_param.gpr[3] = 0x111;
+    sys_param.gpr[4] = 0;
+    if (sys_param_stub)
+        sys_param_stub->call(kernel, sys_param, memory);
+    check(static_cast<std::int64_t>(sys_param.gpr[3]) < 0,
+          "cellSysutilGetSystemParamInt null refused");
+
+    // _cellGcmInitBody(context, cmdSize, ioSize, ioAddress):
+    // public NID table; signature and context record shape
+    // from the public PSL1GHT gcm header. The context record
+    // (begin/end/current/callback) is allocated in guest
+    // memory and its address written through the out-pointer;
+    // the command buffer spans cmdSize bytes at ioAddress.
+    PpuState gcm_init;
+    const auto* gcm_init_stub =
+        guest::services::find_service_stub(0x10520);
+    check(gcm_init_stub != nullptr, "gcm init stub bound");
+    guest_store(memory, 0x28D00, 0, 4);
+    gcm_init.gpr[3] = 0x28D00;
+    gcm_init.gpr[4] = 0x10000;   // cmdSize
+    gcm_init.gpr[5] = 0x100000;  // ioSize
+    gcm_init.gpr[6] = 0x30000;   // ioAddress
+    gcm_init.lr = 0x5000;
+    if (gcm_init_stub) gcm_init_stub->call(kernel, gcm_init, memory);
+    check(static_cast<std::int64_t>(gcm_init.gpr[3]) == 0,
+          "_cellGcmInitBody ok");
+    const std::uint64_t ctx =
+        guest_load(memory, 0x28D00, 4).value_or(0);
+    check(ctx != 0, "_cellGcmInitBody context written");
+    check(ctx != 0 &&
+              guest_load(memory, ctx, 4).value_or(0) == 0x30000 &&
+              guest_load(memory, ctx + 4, 4).value_or(0) ==
+                  0x30000 + 0x10000 &&
+              guest_load(memory, ctx + 8, 4).value_or(0) == 0x30000,
+          "_cellGcmInitBody command buffer span");
+    gcm_init.gpr[3] = 0;
+    if (gcm_init_stub) gcm_init_stub->call(kernel, gcm_init, memory);
+    check(static_cast<std::int64_t>(gcm_init.gpr[3]) < 0,
+          "_cellGcmInitBody null refused");
+    gcm_init.gpr[3] = 0x28D00;
+    gcm_init.gpr[4] = 0;
+    if (gcm_init_stub) gcm_init_stub->call(kernel, gcm_init, memory);
+    check(static_cast<std::int64_t>(gcm_init.gpr[3]) < 0,
+          "_cellGcmInitBody zero cmd refused");
+
     PpuState unknown;
     unknown.gpr[11] = 4242;
     guest::services::handle_syscall(kernel, unknown, memory);
@@ -1104,9 +1215,9 @@ class BootServicesTest(unittest.TestCase):
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "cellSysutil",
-            "num_func": 3,
-            "func_nids": [0x9D98AFA0, 0x189A74DA, 0x1E7BFF94],
-            "func_entries": [0x101C0, 0x101E0, 0x104A0],
+            "num_func": 4,
+            "func_nids": [0x9D98AFA0, 0x189A74DA, 0x1E7BFF94, 0x40E895D3],
+            "func_entries": [0x101C0, 0x101E0, 0x104A0, 0x10500],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
@@ -1146,9 +1257,16 @@ class BootServicesTest(unittest.TestCase):
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "sys_fs",
+            "num_func": 2,
+            "func_nids": [0x7DE6DCED, 0x718BF5F8],
+            "func_entries": [0x104C0, 0x104E0],
+            "num_var": 0, "var_nids": [], "var_entries": [],
+            "num_tls": 0, "tls_nids": [], "tls_entries": [],
+        }, {
+            "library": "cellGcmSys",
             "num_func": 1,
-            "func_nids": [0x7DE6DCED],
-            "func_entries": [0x104C0],
+            "func_nids": [0x15BAE46B],
+            "func_entries": [0x10520],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
