@@ -495,6 +495,129 @@ def _offset_jump_table_rldicr_at(words, base, end, site, toc):
     return None
 
 
+def _offset_jump_table_rlwinm_at(words, base, end, site, toc):
+    """Match the rlwinm offset jump-table pattern at a cmpli.
+
+    The bounds check compares a masked copy of the index: an
+    rlwinm mask copy (sh=0, me=31) into the compared register
+    sits just before the cmpli, or the compared register is
+    scaled directly. A prologue may sit between the cmpli and
+    the branch greater-than to the default; dispatch is seven
+    contiguous instructions after that branch: lwz loading the
+    table base from a TOC slot, rlwinm scaling the index
+    source by 4 (sh=2, me=29, mb keeping only index bits, so
+    the count must fit the kept bits), lwzx, extsw, add,
+    mtctr, bcctr. Entries are signed offsets from the table
+    base. A partial shape returns None; a full shape with a
+    bad table or entry is a named error.
+    """
+    if toc is None:
+        return None
+    start = (site - base) // 4
+    try:
+        cmp_ins = decode(words[start], site)
+    except UnknownInstruction:
+        return None
+    if cmp_ins.mnemonic != "cmpli" or cmp_ins.ops.get("l"):
+        return None
+    index = cmp_ins.ops["ra"]
+    count = cmp_ins.ops["ui"] + 1
+    # Index sources: the compared register itself, plus the
+    # source of a mask copy into it just before the cmpli.
+    sources = {index}
+    for at in range(max(0, start - 8), start):
+        try:
+            ins = decode(words[at], base + 4 * at)
+        except UnknownInstruction:
+            continue
+        if ins.mnemonic == "rlwinm" and ins.ops["rt"] == index \
+                and ins.ops["sh"] == 0 and ins.ops["me"] == 31 \
+                and ins.ops["mb"] >= 16:
+            sources.add(ins.ops["ra"])
+    window = range(start + 1, min(start + 42, len(words)))
+    default = None
+    branch_at = None
+    for at in window:
+        try:
+            ins = decode(words[at], base + 4 * at)
+        except UnknownInstruction:
+            continue
+        if ins.mnemonic == "bc" and ins.ops["bo"] == 12 and \
+                not ins.ops["lk"] and \
+                ins.ops["bi"] == cmp_ins.ops["bf"] * 4 + 1:
+            default = ins.ops["li"]
+            branch_at = at
+            break
+    if default is None:
+        return None
+    for dstart in range(branch_at + 1,
+                        min(start + 42, len(words) - 6)):
+        try:
+            seq = [decode(words[dstart + i],
+                          base + 4 * (dstart + i))
+                   for i in range(7)]
+        except UnknownInstruction:
+            continue
+        names = [ins.mnemonic for ins in seq]
+        if names != ["lwz", "rlwinm", "lwzx", "extsw", "add",
+                     "mtctr", "bcctr"]:
+            continue
+        lwz, scale, lwzx, extsw, add, mtctr, bcctr = seq
+        table_reg = lwz.ops["rt"]
+        if lwz.ops["ra"] != 2:
+            continue
+        slot = toc + lwz.ops["d"]
+        if slot % 4 or not base <= slot < end:
+            continue
+        if scale.ops["ra"] not in sources or \
+                scale.ops["sh"] != 2 or scale.ops["me"] != 29 or \
+                not 14 <= scale.ops["mb"] <= 28 or \
+                count > (1 << (30 - scale.ops["mb"])):
+            continue
+        offset_reg = scale.ops["rt"]
+        target_reg = lwzx.ops["rt"]
+        if {lwzx.ops["ra"], lwzx.ops["rb"]} != \
+                {offset_reg, table_reg}:
+            continue
+        if extsw.ops["rt"] != target_reg or \
+                extsw.ops["ra"] != target_reg:
+            continue
+        if add.ops["rt"] != target_reg or \
+                {add.ops["ra"], add.ops["rb"]} != \
+                {target_reg, table_reg}:
+            continue
+        if mtctr.ops["rt"] != target_reg:
+            continue
+        if bcctr.ops["bo"] != 20 or bcctr.ops["bi"] or \
+                bcctr.ops["lk"]:
+            continue
+        if len({table_reg, offset_reg, target_reg}) != 3:
+            continue
+        table = words[(slot - base) // 4]
+        if table % 4:
+            raise DiscoveryError(
+                site,
+                f"jump table at 0x{table:08x} is not 4-aligned")
+        if not base <= table or table + 4 * count > end:
+            raise DiscoveryError(
+                site,
+                f"jump table [0x{table:08x}, "
+                f"0x{table + 4 * count:08x}) is outside the image "
+                f"[0x{base:08x}, 0x{end:08x})")
+        targets = []
+        for i in range(count):
+            entry = table + 4 * i
+            raw = words[(entry - base) // 4]
+            offset = raw - (1 << 32) if raw >> 31 else raw
+            target = table + offset
+            _validate_target(entry, target, base, end,
+                             f"jump table entry {i}")
+            targets.append(target)
+        return JumpTable(site=site, table=table, count=count,
+                         targets=tuple(targets), default=default)
+    return None
+
+
 def _walk_function(words, base, end, seed, seeds, external,
                    call_targets, branch_sources, toc=None):
     """Walk one seed's reachable extent; DiscoveryError if blocked."""
@@ -522,6 +645,8 @@ def _walk_function(words, base, end, seed, seeds, external,
                 _offset_jump_table_at(words, base, end, address,
                                       toc) or \
                 _offset_jump_table_rldicr_at(words, base, end,
+                                             address, toc) or \
+                _offset_jump_table_rlwinm_at(words, base, end,
                                              address, toc)
             if table is not None:
                 jump_tables[address] = table

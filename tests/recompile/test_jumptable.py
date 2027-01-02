@@ -174,6 +174,55 @@ def rldicr_switch_words(index):
     ]
 
 
+def rlwinm(rs, ra, sh, mb, me):
+    return ((21 << 26) | (rs << 21) | (ra << 16) | (sh << 11) |
+            (mb << 6) | (me << 1))
+
+
+# Offset-table variant seen in real code: the index is the low
+# byte of a source register (rlwinm mask copy before the bounds
+# check), a prologue sits between cmpli and the greater-than
+# branch to the default, and dispatch scales the source itself
+# with rlwinm sh=2, me=29 (mb keeps only the index bits), then
+# lwzx/extsw/add/mtctr/bcctr as above.
+RLWINM_CASES = (BASE + 60, BASE + 68, BASE + 76)
+RLWINM_DEFAULT = BASE + 84
+RLWINM_TABLE = BASE + 96
+
+
+def rlwinm_switch_words(index):
+    return [
+        mflr(6),
+        d(14, 9, 0, index),
+        rlwinm(9, 0, 0, 24, 31),   # r0 = r9 & 0xff
+        cmpli_bf(7, 0, 2),
+        NOP,                       # prologue
+        NOP,
+        bc(12, 29, 60),            # bc gt -> default (word 21)
+        d(32, 11, 2, 0),           # lwz r11, 0(r2) TOC slot
+        rlwinm(9, 9, 2, 22, 29),   # r9 = (r9 & 0xff) * 4
+        x(23, 0, 9, 11),           # lwzx r0, r9, r11
+        x(986, 0, 0, 0),           # extsw r0, r0
+        x(266, 0, 0, 11),          # add r0, r0, r11
+        mtctr(0),
+        bcctr(),
+        NOP,
+        d(14, 3, 0, 10),           # case0 (word 15)
+        b_insn(24),                # b done
+        d(14, 3, 0, 20),           # case1
+        b_insn(16),
+        d(14, 3, 0, 30),           # case2
+        b_insn(8),
+        d(14, 3, 0, 99),           # default (word 21)
+        mtlr(6),                   # done
+        BLR,
+        *[(case - RLWINM_TABLE) & 0xFFFFFFFF
+          for case in RLWINM_CASES],
+        0, 0, 0,
+        RLWINM_TABLE,              # TOC slot (word 30)
+    ]
+
+
 class JumpTableTests(unittest.TestCase):
     def compare(self, words):
         want_gpr, want_pc, want_lr, want_ctr = reference(
@@ -225,6 +274,20 @@ class JumpTableTests(unittest.TestCase):
         self.assertEqual(table.targets, RLDICR_CASES)
         self.assertEqual(table.default, RLDICR_DEFAULT)
         for case in RLDICR_CASES:
+            self.assertIn(case, program.chunks)
+
+
+    def test_rlwinm_offset_table_targets_discovered_with_toc(self):
+        program = discover_functions(
+            rlwinm_switch_words(0), BASE, [BASE], toc=OFFSET_TOC)
+        func = program.functions[0]
+        self.assertEqual(len(func.jump_tables), 1)
+        table = func.jump_tables[0]
+        self.assertEqual(table.table, RLWINM_TABLE)
+        self.assertEqual(table.count, 3)
+        self.assertEqual(table.targets, RLWINM_CASES)
+        self.assertEqual(table.default, RLWINM_DEFAULT)
+        for case in RLWINM_CASES:
             self.assertIn(case, program.chunks)
 
     def test_offset_table_without_toc_is_not_guessed(self):
