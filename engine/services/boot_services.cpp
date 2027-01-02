@@ -557,6 +557,29 @@ void register_boot_services(Kernel& kernel) {
             return kCellOk;
         });
     kernel.register_guest_service(
+        "cellGame:0xdb9819f3",
+        [](PpuState& state, GuestMemory& memory) {
+            // cellGameDataCheck(type, dir_name, size):
+            // identified by recomputing the documented NID
+            // hash. The converted data folder exists, so the
+            // check reports ok; the size record is zeroed
+            // when the caller provides one. Game types are
+            // the documented small enumeration (disc is 2,
+            // as cellGameBootCheck reports above).
+            if (state.gpr[3] > 3 ||
+                state.gpr[4] >= memory.capacity())
+                return kCellEinval;
+            if (state.gpr[5] != 0) {
+                if (state.gpr[5] > memory.capacity() ||
+                    12 > memory.capacity() - state.gpr[5])
+                    return kCellEinval;
+                for (int i = 0; i < 3; ++i)
+                    guest_store(memory, state.gpr[5] + 4 * i,
+                                0, 4);
+            }
+            return kCellOk;
+        });
+    kernel.register_guest_service(
         "cellSysutil:0x9d98afa0",
         [&kernel](PpuState& state, GuestMemory&) {
             // cellSysutilRegisterCallback(slot, func, userdata):

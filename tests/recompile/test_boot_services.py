@@ -1002,6 +1002,32 @@ int main() {
     check(static_cast<std::int64_t>(content_permit.gpr[3]) == 0,
           "cellGameContentPermit ok");
 
+    // cellGameDataCheck(type, dir_name, size): identified by
+    // recomputing the documented NID hash. The guest treats a
+    // negative return as init failure, so existing game data
+    // must report ok and zero the size record when given.
+    PpuState data_check;
+    const auto* data_check_stub =
+        guest::services::find_service_stub(0x10480);
+    check(data_check_stub != nullptr,
+          "cellGame data check stub bound");
+    guest_store(memory, 0x283C0, 0x11223344, 4);
+    data_check.gpr[3] = 2;
+    data_check.gpr[4] = 0x281C0;
+    data_check.gpr[5] = 0x283C0;
+    data_check.lr = 0x5000;
+    if (data_check_stub)
+        data_check_stub->call(kernel, data_check, memory);
+    check(static_cast<std::int64_t>(data_check.gpr[3]) == 0,
+          "cellGameDataCheck ok");
+    check(guest_load(memory, 0x283C0, 4).value_or(9) == 0,
+          "cellGameDataCheck size zeroed");
+    data_check.gpr[3] = 99;
+    if (data_check_stub)
+        data_check_stub->call(kernel, data_check, memory);
+    check(static_cast<std::int64_t>(data_check.gpr[3]) < 0,
+          "cellGameDataCheck bad type refused");
+
     PpuState unknown;
     unknown.gpr[11] = 4242;
     guest::services::handle_syscall(kernel, unknown, memory);
@@ -1070,9 +1096,9 @@ class BootServicesTest(unittest.TestCase):
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }, {
             "library": "cellGame",
-            "num_func": 4,
-            "func_nids": [0xF52639EA, 0x3A5D726A, 0xB7A45CAF, 0x70ACEC67],
-            "func_entries": [0x103E0, 0x10420, 0x10440, 0x10460],
+            "num_func": 5,
+            "func_nids": [0xF52639EA, 0x3A5D726A, 0xB7A45CAF, 0x70ACEC67, 0xDB9819F3],
+            "func_entries": [0x103E0, 0x10420, 0x10440, 0x10460, 0x10480],
             "num_var": 0, "var_nids": [], "var_entries": [],
             "num_tls": 0, "tls_nids": [], "tls_entries": [],
         }]
